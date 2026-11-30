@@ -1,6 +1,6 @@
 # Checks only, nothing is fixed automatically.
 # Лише перевірки, нічого не виправляється автоматично.
-default_install_hook_types: [pre-commit, commit-msg]
+default_install_hook_types: [pre-commit, commit-msg, pre-push]
 # Hooks without their own stages run only before a commit.
 # Хуки без власних stages працюють лише перед комітом.
 default_stages: [pre-commit]
@@ -34,6 +34,15 @@ repos:
         entry: python scripts/check_commit_msg.py
         language: system
         stages: [commit-msg]
+      # Tests the checked-out files, not the commits being pushed.
+      # Тестує файли робочої теки, а не коміти, які відправляються.
+      - id: pytest
+        name: pytest
+        entry: python scripts/run_tool.py pytest -q
+        language: system
+        stages: [pre-push]
+        pass_filenames: false
+        always_run: true
 
   # gitleaks also detects private keys.
   # gitleaks виявляє також приватні ключі.

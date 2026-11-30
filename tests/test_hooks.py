@@ -49,3 +49,13 @@ def test_large_file_limit(tmp_path, size, expected):
     path.write_bytes(b"x" * size)
 
     assert check_large_files.main([str(path)]) == expected
+
+
+def test_tests_run_before_push():
+    config = (run_tool.ROOT / ".pre-commit-config.yaml").read_text("utf-8")
+    lines = config.splitlines()
+    hook = config.split("- id: pytest", 1)[1].split("- repo:", 1)[0]
+
+    assert any("default_install_hook_types" in x and "pre-push" in x for x in lines)
+    assert "stages: [pre-push]" in hook
+    assert "always_run: true" in hook
