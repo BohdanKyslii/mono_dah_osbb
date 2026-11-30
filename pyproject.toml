@@ -13,7 +13,7 @@ ignore = ["D203", "D213", "D400", "D415"]
 
 [tool.mypy]
 python_version = "3.11"
-files = ["mob_gateway.py", "view_payments.py", "registry.py"]
+files = ["mob_gateway.py", "view_payments.py", "registry.py", "scripts"]
 disallow_untyped_defs = true
 warn_unused_ignores = true
 plugins = ["pydantic.mypy"]

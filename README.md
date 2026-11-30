@@ -11,6 +11,7 @@
 uv venv
 uv pip install --python .venv\Scripts\python.exe -r requirements-dev.txt
 Copy-Item .env.example .env
+.venv\Scripts\pre-commit install
 .venv\Scripts\python -m uvicorn mob_gateway:app --port 8010
 ```
 
