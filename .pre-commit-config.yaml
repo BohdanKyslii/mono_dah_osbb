@@ -1,5 +1,9 @@
 # Checks only, nothing is fixed automatically.
 # Лише перевірки, нічого не виправляється автоматично.
+default_install_hook_types: [pre-commit, commit-msg]
+# Hooks without their own stages run only before a commit.
+# Хуки без власних stages працюють лише перед комітом.
+default_stages: [pre-commit]
 repos:
   - repo: local
     hooks:
@@ -25,6 +29,11 @@ repos:
         name: large files
         entry: python scripts/check_large_files.py
         language: system
+      - id: commit-message
+        name: commit message
+        entry: python scripts/check_commit_msg.py
+        language: system
+        stages: [commit-msg]
 
   # gitleaks also detects private keys.
   # gitleaks виявляє також приватні ключі.
