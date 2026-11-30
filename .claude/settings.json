@@ -13,5 +13,19 @@
       "Read(./backups/**)",
       "Read(./**/*.csv)"
     ]
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": ["${CLAUDE_PROJECT_DIR}/scripts/stop_hook.py"],
+            "timeout": 120
+          }
+        ]
+      }
+    ]
   }
 }
