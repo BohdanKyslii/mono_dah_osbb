@@ -1,0 +1,47 @@
+# mob_gateway
+
+Шлюз платежів: monobank приймає гроші, ДАХ веде нарахування та взаєморозрахунки.
+
+**Стан: каркас.** Платежі ще не обробляються: `/payment` завжди відповідає кодом
+1 (тимчасова помилка).
+
+## Запуск локально
+
+```powershell
+uv venv
+uv pip install --python .venv\Scripts\python.exe -r requirements-dev.txt
+Copy-Item .env.example .env
+.venv\Scripts\python -m uvicorn mob_gateway:app --port 8010
+```
+
+Перевірка: http://127.0.0.1:8010/health
+
+## Перевірки
+
+```powershell
+.venv\Scripts\ruff format .
+.venv\Scripts\ruff check .
+.venv\Scripts\mypy
+.venv\Scripts\python -m pytest
+```
+
+## Структура
+
+```text
+mob_gateway.py     застосунок FastAPI
+view_payments.py   перегляд платежів (ще не реалізовано)
+registry.py        реєстр платежів (ще не реалізовано)
+deploy/            systemd, nginx, install.sh (на сервері ще не перевірялися)
+scripts/           резервна копія та зовнішня перевірка
+docs/              рішення, питання, протокол monobank
+```
+
+## Розгортання
+
+`deploy/install.sh` — від root з кореня проєкту. nginx налаштовується вручну:
+замініть домен і сертифікати в `deploy/nginx-mob-gateway.conf`. На Raspberry Pi
+спершу огляньте, які порти й сайти вже зайняті.
+
+## Правила роботи з агентом
+
+[AGENTS.md](AGENTS.md), [spec.md](spec.md), [docs/questions.md](docs/questions.md).

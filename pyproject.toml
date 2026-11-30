@@ -1,0 +1,23 @@
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "UP", "B", "SIM", "N", "D"]
+# D203/D213 conflict with D211/D212; D400/D415 do not fit bilingual docstrings.
+# D203/D213 суперечать D211/D212; D400/D415 не підходять двомовним docstring.
+ignore = ["D203", "D213", "D400", "D415"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["D103"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["mob_gateway.py", "view_payments.py", "registry.py"]
+disallow_untyped_defs = true
+warn_unused_ignores = true
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

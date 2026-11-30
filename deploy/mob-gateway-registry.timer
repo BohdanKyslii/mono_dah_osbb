@@ -1,0 +1,9 @@
+[Unit]
+Description=mob_gateway: send the registry on working days at 10:00
+
+[Timer]
+OnCalendar=Mon..Fri 10:00 Europe/Kyiv
+Persistent=true
+
+[Install]
+WantedBy=timers.target

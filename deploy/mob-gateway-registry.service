@@ -1,0 +1,15 @@
+[Unit]
+Description=mob_gateway: daily payment registry
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=mobgateway
+WorkingDirectory=/opt/mob_gateway
+ExecStart=/opt/mob_gateway/.venv/bin/python registry.py
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/mob_gateway/data
