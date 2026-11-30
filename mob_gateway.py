@@ -8,6 +8,7 @@ temporary error code, so no money can be accepted by mistake.
 неможливо.
 """
 
+import os
 from xml.etree import ElementTree
 
 from fastapi import FastAPI, Query, Response
@@ -22,11 +23,16 @@ RESULT_TEMPORARY_ERROR = 1
 class Settings(BaseSettings):
     """Settings from environment variables and ``.env``.
 
-    Налаштування зі змінних середовища та ``.env``.
+    ``MOB_GATEWAY_ENV_FILE`` names another file; an empty value reads none.
+
+    Налаштування зі змінних середовища та ``.env``. ``MOB_GATEWAY_ENV_FILE``
+    задає інший файл; порожнє значення вимикає читання файлу.
     """
 
     model_config = SettingsConfigDict(
-        env_file=".env", env_file_encoding="utf-8", extra="ignore"
+        env_file=os.environ.get("MOB_GATEWAY_ENV_FILE", ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
     )
 
     dah_api_url: str = "https://open.api.dah-online.com"
