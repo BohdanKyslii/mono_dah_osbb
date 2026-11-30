@@ -1,0 +1,43 @@
+# The same checks as the local hooks, on a clean machine.
+# Ті самі перевірки, що й локальні хуки, на чистій машині.
+name: CI
+
+on:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      # Actions are pinned to commits, as tags can be moved.
+      # Actions зафіксовані за комітами, бо теги можна перемістити.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The secret scan needs the whole history.
+          # Пошуку секретів потрібна вся історія.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: ruff, mypy, large files
+        run: pre-commit run --all-files --show-diff-on-failure
+      - name: pytest
+        run: python -m pytest
+      - name: Secrets in Git history
+        run: pre-commit run --all-files --hook-stage manual gitleaks-history
+      - name: Shell syntax
+        run: |
+          for script in $(git ls-files '*.sh'); do
+            sh -n "$script"
+          done
