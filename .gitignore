@@ -24,11 +24,11 @@ backups/
 .vscode/
 
 # Agent working files, kept only on this PC
-  # Робочі файли агента, лише на цьому ПК
-  /.agent/
-  /plans/
-  /AGENT-BOOTSTRAP.md
-  /AGENTS-LOG.md
-  /PROOF.md
-  /REPORT.md
-  /tasks.md
+# Робочі файли агента, лише на цьому ПК
+/.agent/
+/plans/
+/AGENT-BOOTSTRAP.md
+/AGENTS-LOG.md
+/PROOF.md
+/REPORT.md
+/tasks.md
