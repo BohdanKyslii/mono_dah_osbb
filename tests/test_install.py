@@ -19,3 +19,11 @@ def test_backup_script_is_installed():
 
 def test_script_directory_is_created_before_the_copy():
     assert SCRIPT.index('"$APP_DIR/scripts"') < SCRIPT.index("scripts/backup.sh")
+
+
+def test_every_application_module_is_installed():
+    copied = next(
+        line for line in SCRIPT.splitlines() if line.startswith("install -m 644 mob_")
+    ).split()
+
+    assert {path.name for path in ROOT.glob("*.py")} <= set(copied)

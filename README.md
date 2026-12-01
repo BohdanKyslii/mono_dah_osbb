@@ -30,6 +30,7 @@ Copy-Item .env.example .env
 
 ```text
 mob_gateway.py     застосунок FastAPI
+journal.py         журнал платежів у SQLite
 view_payments.py   перегляд платежів (ще не реалізовано)
 registry.py        реєстр платежів (ще не реалізовано)
 deploy/            systemd, nginx, install.sh (на сервері ще не перевірялися)
