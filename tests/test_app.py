@@ -22,7 +22,15 @@ def test_health():
 
 
 def test_payment_never_accepts_money_yet():
-    response = client.get("/payment", params={"command": "pay", "txn_id": "1234567"})
+    params = {
+        "command": "pay",
+        "txn_id": "1234567",
+        "txn_date": "20050815120133",
+        "account": "160128",
+        "sum": "10.45",
+        "pay_type": "1",
+    }
+    response = client.get("/payment", params=params)
 
     assert response.headers["content-type"].startswith("application/xml")
     assert response.content.startswith(b"<?xml")
@@ -34,7 +42,12 @@ def test_payment_never_accepts_money_yet():
 def test_too_long_txn_id_is_rejected():
     response = client.get("/payment", params={"txn_id": "1" * 21})
 
-    assert response.status_code == 422
+    # monobank expects XML even for a rejected request.
+    # monobank очікує XML навіть для відхиленого запиту.
+    assert response.status_code == 200
+    root = ElementTree.fromstring(response.content)
+    assert root.findtext("result") == "2"
+    assert not root.findtext("txn_id")
 
 
 def test_unfinished_commands_fail(capsys):

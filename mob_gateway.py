@@ -1,23 +1,45 @@
 """Payment gateway between monobank and DAH.
 
-Skeleton: payments are not processed yet, every request is answered with the
-temporary error code, so no money can be accepted by mistake.
+Payments are not processed yet: a correct request is answered with the temporary
+error code, an incorrect one with an error code, never with success.
 
-Шлюз платежів між monobank і ДАХ. Каркас: платежі ще не обробляються, на кожен
-запит повертається код тимчасової помилки, тож прийняти гроші помилково
-неможливо.
+Шлюз платежів між monobank і ДАХ. Платежі ще не обробляються: на коректний
+запит повертається код тимчасової помилки, на некоректний — код помилки, успіху
+не буває.
 """
 
 import os
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
 from xml.etree import ElementTree
 
-from fastapi import FastAPI, Query, Response
+from fastapi import FastAPI, Request, Response
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # monobank result code: temporary error, repeat the request later.
 # Код monobank: тимчасова помилка, повторити запит пізніше.
 RESULT_TEMPORARY_ERROR = 1
+# Fatal errors: monobank does not repeat the request.
+# Фатальні помилки: monobank не повторює запит.
+RESULT_FATAL_ERROR = 2
+RESULT_INVALID_ACCOUNT = 5
+
+# Limits of one payment, UAH, the same for every service.
+# Межі одного платежу, грн, однакові для всіх послуг.
+MIN_AMOUNT = Decimal("1")
+MAX_AMOUNT = Decimal("100000")
+
+# ASCII digits only: \d would also accept digits of other scripts.
+# Лише ASCII-цифри: \d прийняв би також цифри інших писемностей.
+TXN_ID_RE = re.compile(r"[0-9]{1,20}")
+AMOUNT_RE = re.compile(r"[0-9]{1,9}(\.[0-9]{1,2})?")
+PAY_TYPE_RE = re.compile(r"[0-9]{1,5}")
+TXN_DATE_RE = re.compile(r"[0-9]{14}")
+MAX_ACCOUNT_LENGTH = 200
 
 
 class Settings(BaseSettings):
@@ -49,16 +71,136 @@ settings = Settings()
 app = FastAPI(title="mob_gateway", docs_url=None, redoc_url=None, openapi_url=None)
 
 
-def build_response(txn_id: str, result: int, comment: str) -> Response:
-    """Build the XML answer that monobank expects.
+@dataclass(frozen=True)
+class PaymentRequest:
+    """A ``check`` or ``pay`` request with validated parameters.
 
-    Формує XML-відповідь, яку очікує monobank.
+    Запит ``check`` або ``pay`` з перевіреними параметрами.
+    """
+
+    command: str
+    txn_id: str
+    account: str
+    amount: Decimal
+    pay_type: int
+    # Only ``pay`` has it; monobank does not name the time zone.
+    # Є лише в ``pay``; часовий пояс monobank не називає.
+    txn_date: datetime | None
+
+
+class RequestError(Exception):
+    """A request that must be answered with an error code.
+
+    Запит, на який треба відповісти кодом помилки.
+    """
+
+    def __init__(self, result: int, comment: str) -> None:
+        """Keep the result code and the comment for the answer.
+
+        Зберігає код результату та коментар для відповіді.
+        """
+        super().__init__(comment)
+        self.result = result
+        self.comment = comment
+
+
+def parse_request(params: Mapping[str, str]) -> PaymentRequest:
+    """Validate the query parameters; unknown parameters are ignored.
+
+    Whether the account and the service exist is not checked here.
+
+    Перевіряє параметри запиту; невідомі параметри ігноруються. Чи існують
+    рахунок і послуга, тут не перевіряється.
+    """
+    command = params.get("command", "")
+    if command not in ("check", "pay"):
+        raise RequestError(RESULT_FATAL_ERROR, "Невідома команда")
+
+    txn_id = params.get("txn_id", "")
+    if not TXN_ID_RE.fullmatch(txn_id):
+        raise RequestError(RESULT_FATAL_ERROR, "Некоректний txn_id")
+
+    account = params.get("account", "")
+    if not (0 < len(account) <= MAX_ACCOUNT_LENGTH and account.isprintable()):
+        raise RequestError(RESULT_INVALID_ACCOUNT, "Некоректний рахунок")
+
+    raw_amount = params.get("sum", "")
+    if not AMOUNT_RE.fullmatch(raw_amount):
+        raise RequestError(RESULT_FATAL_ERROR, "Некоректна сума")
+    amount = Decimal(raw_amount)
+    if not MIN_AMOUNT <= amount <= MAX_AMOUNT:
+        raise RequestError(RESULT_FATAL_ERROR, "Сума поза дозволеними межами")
+
+    pay_type = params.get("pay_type", "")
+    if not PAY_TYPE_RE.fullmatch(pay_type):
+        raise RequestError(RESULT_FATAL_ERROR, "Некоректний pay_type")
+
+    txn_date = None
+    if command == "pay":
+        txn_date = _parse_txn_date(params.get("txn_date", ""))
+
+    return PaymentRequest(command, txn_id, account, amount, int(pay_type), txn_date)
+
+
+def _parse_txn_date(value: str) -> datetime:
+    """Read ``YYYYMMDDHHMMSS``.
+
+    Читає ``РРРРММДДГГХХСС``.
+    """
+    # strptime alone also accepts shorter fields, hence the length check.
+    # Сам strptime приймає й коротші поля, тому спершу перевірка довжини.
+    if TXN_DATE_RE.fullmatch(value):
+        try:
+            return datetime.strptime(value, "%Y%m%d%H%M%S")
+        except ValueError:
+            pass
+    raise RequestError(RESULT_FATAL_ERROR, "Некоректний txn_date")
+
+
+def _xml_response(fields: list[tuple[str, str]]) -> Response:
+    """Wrap the fields into ``<response>``.
+
+    Загортає поля в ``<response>``.
     """
     root = ElementTree.Element("response")
-    for tag, value in (("txn_id", txn_id), ("result", result), ("comment", comment)):
-        ElementTree.SubElement(root, tag).text = str(value)
+    for tag, value in fields:
+        ElementTree.SubElement(root, tag).text = value
     body = ElementTree.tostring(root, encoding="UTF-8", xml_declaration=True)
     return Response(content=body, media_type="application/xml")
+
+
+def build_response(txn_id: str, result: int, comment: str) -> Response:
+    """Build the answer to ``check``, also used for errors.
+
+    Формує відповідь на ``check``; також використовується для помилок.
+    """
+    return _xml_response(
+        [("txn_id", txn_id), ("result", str(result)), ("comment", comment)]
+    )
+
+
+def build_pay_response(
+    txn_id: str,
+    prv_txn: str,
+    prv_txn_date: datetime,
+    amount: Decimal,
+    result: int,
+    comment: str,
+) -> Response:
+    """Build the answer to ``pay``.
+
+    Формує відповідь на ``pay``.
+    """
+    return _xml_response(
+        [
+            ("txn_id", txn_id),
+            ("prv_txn", prv_txn),
+            ("prv_txn_date", prv_txn_date.strftime("%Y-%m-%d %H:%M:%S")),
+            ("sum", f"{amount:.2f}"),
+            ("result", str(result)),
+            ("comment", comment),
+        ]
+    )
 
 
 @app.get("/health")
@@ -71,9 +213,18 @@ def health() -> dict[str, str]:
 
 
 @app.get("/payment")
-def payment(txn_id: str = Query(default="", max_length=20)) -> Response:
-    """Answer ``check`` and ``pay``; not implemented yet.
+def payment(request: Request) -> Response:
+    """Answer ``check`` and ``pay``; payments are not implemented yet.
 
-    Відповідає на ``check`` і ``pay``; ще не реалізовано.
+    Відповідає на ``check`` і ``pay``; платежі ще не реалізовано.
     """
-    return build_response(txn_id, RESULT_TEMPORARY_ERROR, "Сервіс ще не працює")
+    try:
+        parsed = parse_request(request.query_params)
+    except RequestError as error:
+        # Echo txn_id only if it is safe to put into XML.
+        # txn_id повертається, лише якщо його безпечно вставити в XML.
+        txn_id = request.query_params.get("txn_id", "")
+        if not TXN_ID_RE.fullmatch(txn_id):
+            txn_id = ""
+        return build_response(txn_id, error.result, error.comment)
+    return build_response(parsed.txn_id, RESULT_TEMPORARY_ERROR, "Сервіс ще не працює")
