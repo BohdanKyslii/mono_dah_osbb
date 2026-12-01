@@ -18,6 +18,7 @@ data/
 backups/
 *.sqlite3
 *.csv
+*.dbf
 *.log
 
 .idea/
