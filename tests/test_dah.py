@@ -13,6 +13,7 @@ from pydantic import SecretStr
 from dah import (
     Apartment,
     DahAccessError,
+    DahBusyError,
     DahClient,
     DahRejectedError,
     DahUnavailableError,
@@ -99,8 +100,10 @@ def test_access_problem_creates_nothing_and_may_be_retried(status):
 def test_documents_busy_is_retried_later():
     dah = answering(409, json={"message": "open_api_document_in_progress"})
 
-    with pytest.raises(DahUnavailableError):
+    with pytest.raises(DahBusyError) as error:
         create(dah)
+
+    assert isinstance(error.value, DahUnavailableError)
 
 
 @pytest.mark.parametrize("status", [302, 404, 429, 500, 502, 504])

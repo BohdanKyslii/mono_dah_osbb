@@ -54,6 +54,13 @@ class DahUnavailableError(DahError):
     """
 
 
+class DahBusyError(DahUnavailableError):
+    """DAH is busy with other documents (409); it asks to repeat the request later.
+
+    ДАХ зайнятий іншими документами (409); просить повторити запит пізніше.
+    """
+
+
 class DahAccessError(DahUnavailableError):
     """No token, or DAH does not accept it; a person has to fix this.
 
@@ -236,7 +243,7 @@ class DahClient:
         if status in (401, 403):
             raise DahAccessError(_error_code(response))
         if status == 409:
-            raise DahUnavailableError(_error_code(response))
+            raise DahBusyError(_error_code(response))
         raise DahUnknownResultError(_error_code(response))
 
     def _dictionary(self, name: str) -> list[dict[str, Any]]:

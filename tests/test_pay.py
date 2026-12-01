@@ -193,7 +193,6 @@ def test_txn_id_with_other_data_is_refused(gateway, dah, change):
         status(401, "invalid_access_token"),
         status(403, "access_denied_api_disabled"),
         status(403, "access_denied_by_tariff"),
-        status(409, "open_api_document_in_progress"),
         failing(httpx.ConnectError),
         failing(httpx.ConnectTimeout),
     ],
@@ -210,6 +209,31 @@ def test_when_dah_certainly_created_nothing_the_payment_is_queued(gateway, fake)
     # One attempt only: the payment is not pushed to DAH later by itself.
     # Лише одна спроба: платіж потім сам у ДАХ не надсилається.
     assert len(fake.calls) == 1
+
+
+def test_busy_dah_is_asked_again_and_the_payment_is_not_queued(gateway):
+    fill(gateway)
+    answers = iter(
+        [
+            httpx.Response(409, json={"message": "open_api_document_in_progress"}),
+            httpx.Response(200, json={"id": "doc"}),
+        ]
+    )
+    fake = FakeDah(lambda request: next(answers))
+    use(gateway, fake)
+
+    busy = pay()
+
+    assert result(busy) == "1"
+    assert gateway.journal.get("1234567").state is State.NEW
+    assert len(fake.calls) == 1
+
+    retry = pay()
+    after = pay()
+
+    assert result(retry) == result(after) == "0"
+    assert gateway.journal.get("1234567").state is State.DONE
+    assert len(fake.calls) == 2
 
 
 @pytest.mark.parametrize(

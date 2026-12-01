@@ -30,6 +30,7 @@ from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from dah import (
+    DahBusyError,
     DahClient,
     DahRejectedError,
     DahUnavailableError,
@@ -439,6 +440,13 @@ def _send(
         document_id = gateway.dah.create_money_document(document, request.amount)
     except DahRejectedError:
         journal.mark_failed(txn_id, RESULT_FATAL_ERROR, "Платіж відхилено ДАХ")
+    except DahBusyError as error:
+        # DAH asked to repeat later and created nothing: monobank asks again, and
+        # the payment is not queued, so it cannot reach DAH twice.
+        # ДАХ просить повторити пізніше й нічого не створив: monobank запитає
+        # знову, а платіж не ставиться в чергу, тож у ДАХ двічі він не потрапить.
+        logger.warning("DAH is busy, payment will be asked again: %s", error)
+        journal.release(txn_id)
     except DahUnavailableError as error:
         # DAH certainly created nothing: the accountant loads it from a file.
         # Say so in the log: nobody else would learn that DAH is not receiving.
