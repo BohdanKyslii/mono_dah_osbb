@@ -18,7 +18,7 @@ from mob_gateway import (
     parse_request,
 )
 
-client = TestClient(app)
+client = TestClient(app, client=("3.123.182.27", 50000))
 
 CHECK = {
     "command": "check",
@@ -122,7 +122,7 @@ def test_bad_parameter(name, value, result):
     ],
 )
 def test_endpoint_answers_errors_with_xml(params, result):
-    response = client.get("/payment", params=params)
+    response = client.get("/monobank/", params=params)
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("application/xml")
@@ -131,15 +131,14 @@ def test_endpoint_answers_errors_with_xml(params, result):
 
 
 def test_endpoint_without_parameters_answers_with_xml():
-    response = client.get("/payment")
+    response = client.get("/monobank/")
 
     assert response.status_code == 200
     assert tags(response.content)["result"] == "2"
 
 
-@pytest.mark.parametrize("params", [CHECK, PAY])
-def test_correct_request_is_not_accepted_yet(params):
-    response = client.get("/payment", params=params)
+def test_correct_pay_is_not_accepted_yet():
+    response = client.get("/monobank/", params=PAY)
 
     assert tags(response.content)["result"] == "1"
 

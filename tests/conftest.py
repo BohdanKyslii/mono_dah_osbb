@@ -17,8 +17,27 @@ os.environ.update(
         "DAH_API_URL": "http://dah.invalid",
         "DAH_API_TOKEN": "",
         "FLOW_ITEMS": "{}",
+        "MONOBANK_IPS": "3.123.182.27,63.180.143.70",
+        "TRUSTED_PROXIES": "127.0.0.1,::1",
         "DB_PATH": str(
             Path(tempfile.gettempdir()) / "mob_gateway_tests" / "payments.sqlite3"
         ),
     }
 )
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def gateway(tmp_path):
+    """Give every test its own empty database instead of the shared one.
+
+    Дає кожному тесту власну порожню базу замість спільної.
+    """
+    from mob_gateway import Gateway, app, get_gateway
+
+    database = Gateway.open(tmp_path / "payments.sqlite3")
+    app.dependency_overrides[get_gateway] = lambda: database
+    yield database
+    app.dependency_overrides.clear()

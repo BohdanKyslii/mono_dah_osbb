@@ -11,7 +11,8 @@ import registry
 import view_payments
 from mob_gateway import app
 
-client = TestClient(app)
+MONOBANK = ("3.123.182.27", 50000)
+client = TestClient(app, client=MONOBANK)
 
 
 def test_health():
@@ -30,7 +31,7 @@ def test_payment_never_accepts_money_yet():
         "sum": "10.45",
         "pay_type": "1",
     }
-    response = client.get("/payment", params=params)
+    response = client.get("/monobank/", params=params)
 
     assert response.headers["content-type"].startswith("application/xml")
     assert response.content.startswith(b"<?xml")
@@ -40,7 +41,7 @@ def test_payment_never_accepts_money_yet():
 
 
 def test_too_long_txn_id_is_rejected():
-    response = client.get("/payment", params={"txn_id": "1" * 21})
+    response = client.get("/monobank/", params={"txn_id": "1" * 21})
 
     # monobank expects XML even for a rejected request.
     # monobank очікує XML навіть для відхиленого запиту.

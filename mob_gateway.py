@@ -1,27 +1,40 @@
 """Payment gateway between monobank and DAH.
 
-Payments are not processed yet: a correct request is answered with the temporary
-error code, an incorrect one with an error code, never with success.
+``check`` is answered from the local copy of DAH dictionaries. ``pay`` is not
+processed yet: a correct request is answered with the temporary error code, so
+no money is accepted.
 
-Шлюз платежів між monobank і ДАХ. Платежі ще не обробляються: на коректний
-запит повертається код тимчасової помилки, на некоректний — код помилки, успіху
-не буває.
+Шлюз платежів між monobank і ДАХ. ``check`` відповідає за локальною копією
+довідників ДАХ. ``pay`` ще не обробляється: на коректний запит повертається код
+тимчасової помилки, тож гроші не приймаються.
 """
 
+import logging
 import os
 import re
+import sqlite3
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
+from functools import lru_cache
+from pathlib import Path
+from typing import Annotated
 from xml.etree import ElementTree
 
-from fastapi import FastAPI, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from dictionaries import Dictionaries
+from journal import Journal
+from services import ServiceError, Services
+
+logger = logging.getLogger("mob_gateway")
+
 # monobank result code: temporary error, repeat the request later.
 # Код monobank: тимчасова помилка, повторити запит пізніше.
+RESULT_OK = 0
 RESULT_TEMPORARY_ERROR = 1
 # Fatal errors: monobank does not repeat the request.
 # Фатальні помилки: monobank не повторює запит.
@@ -63,6 +76,16 @@ class Settings(BaseSettings):
     # pay_type monobank -> id статті руху коштів ДАХ, у форматі JSON.
     flow_items: dict[str, str] = {}
     db_path: str = "data/payments.sqlite3"
+    # Addresses of monobank (Test and Prod channels), comma separated.
+    # Адреси monobank (канали Test і Prod), через кому.
+    monobank_ips: str = "3.123.182.27,63.180.143.70"
+    # Peers whose ``CF-Connecting-IP`` is trusted: ``cloudflared`` on this host.
+    # Вузли, чий ``CF-Connecting-IP`` приймається: ``cloudflared`` на цьому хості.
+    trusted_proxies: str = "127.0.0.1,::1"
+
+
+def _addresses(value: str) -> set[str]:
+    return {item.strip() for item in value.split(",") if item.strip()}
 
 
 settings = Settings()
@@ -212,19 +235,116 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.get("/payment")
-def payment(request: Request) -> Response:
-    """Answer ``check`` and ``pay``; payments are not implemented yet.
+@dataclass(frozen=True)
+class Gateway:
+    """Everything stored in the database of the gateway.
 
-    Відповідає на ``check`` і ``pay``; платежі ще не реалізовано.
+    Усе, що зберігається в базі шлюзу.
+    """
+
+    journal: Journal
+    dictionaries: Dictionaries
+    services: Services
+
+    @classmethod
+    def open(cls, path: str | Path) -> "Gateway":
+        """Open (and create) the database at ``path``.
+
+        Відкриває (і створює) базу за адресою ``path``.
+        """
+        return cls(Journal(path), Dictionaries(path), Services(path))
+
+
+@lru_cache(maxsize=1)
+def get_gateway() -> Gateway:
+    """Open the database named in the settings once.
+
+    Один раз відкриває базу з налаштувань.
+    """
+    return Gateway.open(settings.db_path)
+
+
+def client_ip(request: Request) -> str:
+    """Return the address of the caller.
+
+    ``CF-Connecting-IP`` is believed only when the direct peer is a trusted
+    proxy; ``X-Forwarded-For`` is never used, anybody can write it.
+
+    Повертає адресу того, хто звертається. ``CF-Connecting-IP`` береться лише від
+    довіреного вузла; ``X-Forwarded-For`` не використовується: його може вписати
+    будь-хто.
+    """
+    peer = request.client.host if request.client else ""
+    if peer in _addresses(settings.trusted_proxies):
+        return request.headers.get("cf-connecting-ip", "").strip()
+    return peer
+
+
+def require_monobank_ip(request: Request) -> None:
+    """Refuse everybody except the addresses of monobank.
+
+    Відмовляє всім, крім адрес monobank.
+    """
+    if client_ip(request) not in _addresses(settings.monobank_ips):
+        raise HTTPException(status_code=403, detail="forbidden")
+
+
+def check_answer(gateway: Gateway, request: PaymentRequest) -> tuple[int, str]:
+    """Return the result code and the comment for a ``check`` request.
+
+    Повертає код результату й коментар для запиту ``check``.
+    """
+    stored = gateway.journal.get_check(request.txn_id)
+    if stored is not None:
+        # A repeated txn_id gets the previous answer, whatever else it carries.
+        # Повторний txn_id отримує попередню відповідь, що б іще він не містив.
+        return stored
+    try:
+        resolved = gateway.services.resolve(
+            request.pay_type, request.account, request.amount
+        )
+        result: tuple[int, str] = (RESULT_OK, "OK")
+        if gateway.dictionaries.synced_at() is None:
+            # No copy of DAH yet: that is our problem, not a wrong account.
+            # Копії ДАХ ще немає: це наша проблема, а не хибний рахунок.
+            return RESULT_TEMPORARY_ERROR, "Довідники ще не завантажено"
+        if gateway.dictionaries.find_apartment(resolved.account) is None:
+            result = (RESULT_INVALID_ACCOUNT, "Приміщення не знайдено")
+    except ServiceError as error:
+        result = (error.result, error.comment)
+    gateway.journal.save_check(request.txn_id, *result)
+    return result
+
+
+def _xml_txn_id(request: Request) -> str:
+    # Echo txn_id only if it is safe to put into XML.
+    # txn_id повертається, лише якщо його безпечно вставити в XML.
+    txn_id = request.query_params.get("txn_id", "")
+    return txn_id if TXN_ID_RE.fullmatch(txn_id) else ""
+
+
+@app.get("/monobank/", dependencies=[Depends(require_monobank_ip)])
+@app.get("/monobank/test/", dependencies=[Depends(require_monobank_ip)])
+def monobank(
+    request: Request, gateway: Annotated[Gateway, Depends(get_gateway)]
+) -> Response:
+    """Answer ``check`` and ``pay``; ``pay`` is not implemented yet.
+
+    Відповідає на ``check`` і ``pay``; ``pay`` ще не реалізовано.
     """
     try:
         parsed = parse_request(request.query_params)
     except RequestError as error:
-        # Echo txn_id only if it is safe to put into XML.
-        # txn_id повертається, лише якщо його безпечно вставити в XML.
-        txn_id = request.query_params.get("txn_id", "")
-        if not TXN_ID_RE.fullmatch(txn_id):
-            txn_id = ""
-        return build_response(txn_id, error.result, error.comment)
-    return build_response(parsed.txn_id, RESULT_TEMPORARY_ERROR, "Сервіс ще не працює")
+        return build_response(_xml_txn_id(request), error.result, error.comment)
+    if parsed.command == "pay":
+        return build_response(
+            parsed.txn_id, RESULT_TEMPORARY_ERROR, "Сервіс ще не працює"
+        )
+    try:
+        result, comment = check_answer(gateway, parsed)
+    except sqlite3.Error as error:
+        # Only the type: the message may quote the request.
+        # Лише тип: повідомлення може цитувати запит.
+        logger.warning("check failed: %s", type(error).__name__)
+        result, comment = RESULT_TEMPORARY_ERROR, "Тимчасова помилка"
+    return build_response(parsed.txn_id, result, comment)

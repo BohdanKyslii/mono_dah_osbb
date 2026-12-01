@@ -16,6 +16,8 @@ FAKE = {
     "DAH_API_TOKEN": "fake",
     "FLOW_ITEMS": '{"1": "fake"}',
     "DB_PATH": "fake.sqlite3",
+    "MONOBANK_IPS": "8.8.8.8",
+    "TRUSTED_PROXIES": "8.8.4.4",
 }
 
 
@@ -25,6 +27,8 @@ def test_settings_are_isolated():
     assert settings.dah_api_url == "http://dah.invalid"
     assert settings.dah_api_token.get_secret_value() == ""
     assert settings.flow_items == {}
+    assert settings.monobank_ips == "3.123.182.27,63.180.143.70"
+    assert settings.trusted_proxies == "127.0.0.1,::1"
     assert Path(settings.db_path).is_absolute()
 
 
