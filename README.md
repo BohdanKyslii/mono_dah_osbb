@@ -17,6 +17,14 @@ Copy-Item .env.example .env
 
 Перевірка: http://127.0.0.1:8010/health
 
+## Довідники ДАХ
+
+Впишіть `DAH_API_TOKEN` у `.env` і виконайте (лише читає з ДАХ):
+
+```powershell
+.venv\Scripts\python dictionaries.py
+```
+
 ## Перевірки
 
 ```powershell
@@ -32,6 +40,7 @@ Copy-Item .env.example .env
 mob_gateway.py     застосунок FastAPI
 journal.py         журнал платежів у SQLite
 dah.py             клієнт відкритого API ДАХ
+dictionaries.py    копія довідників ДАХ у базі
 view_payments.py   перегляд платежів (ще не реалізовано)
 registry.py        реєстр платежів (ще не реалізовано)
 deploy/            systemd, nginx, install.sh (на сервері ще не перевірялися)
