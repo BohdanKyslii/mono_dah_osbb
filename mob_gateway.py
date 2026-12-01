@@ -368,7 +368,7 @@ def _stored_answer(payment: Payment) -> PayAnswer:
 
     Повертає відповідь, що випливає зі стану відомого платежу.
     """
-    if payment.state in (State.DONE, State.QUEUED):
+    if payment.state in (State.DONE, State.QUEUED, State.CANCELLED):
         return PayAnswer(RESULT_OK, "OK", payment)
     if payment.state is State.FAILED:
         return PayAnswer(payment.result or RESULT_FATAL_ERROR, payment.comment or "")

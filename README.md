@@ -34,6 +34,13 @@ Copy-Item .env.example .env
 .venv\Scripts\python services.py link 1 <id статті з dictionaries.py>
 ```
 
+Видалення документа платежу в ДАХ (лише вручну, без `--yes` лише показує):
+
+```powershell
+.venv\Scripts\python cancel.py <txn_id>
+.venv\Scripts\python cancel.py <txn_id> --yes
+```
+
 ## Перевірки
 
 ```powershell
@@ -51,6 +58,7 @@ journal.py         журнал платежів у SQLite
 dah.py             клієнт відкритого API ДАХ
 dictionaries.py    копія довідників ДАХ у базі
 services.py        п'ять послуг і їхній зв'язок зі статтями ДАХ
+cancel.py          видалення документа ДАХ одного платежу (лише за командою людини)
 view_payments.py   перегляд платежів (ще не реалізовано)
 registry.py        реєстр платежів (ще не реалізовано)
 deploy/            systemd, nginx, install.sh (на сервері ще не перевірялися)

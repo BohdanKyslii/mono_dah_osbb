@@ -17,6 +17,7 @@ import re
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
 import httpx
 from pydantic import SecretStr
@@ -244,6 +245,28 @@ class DahClient:
             raise DahAccessError(_error_code(response))
         if status == 409:
             raise DahBusyError(_error_code(response))
+        raise DahUnknownResultError(_error_code(response))
+
+    def delete_money_document(self, document_id: str) -> None:
+        """Delete a money document in DAH.
+
+        The address is built only from a valid UUID.
+
+        Видаляє документ «Надходження коштів» у ДАХ. Адреса будується лише з
+        коректного UUID.
+        """
+        try:
+            document_id = str(UUID(document_id))
+        except ValueError:
+            raise DahRejectedError("not a document id") from None
+        response = self._send("DELETE", f"/v1/document/money/{document_id}")
+        status = response.status_code
+        if status == 200:
+            return
+        if status in (400, 406):
+            raise DahRejectedError(_error_code(response))
+        if status in (401, 403):
+            raise DahAccessError(_error_code(response))
         raise DahUnknownResultError(_error_code(response))
 
     def _dictionary(self, name: str) -> list[dict[str, Any]]:

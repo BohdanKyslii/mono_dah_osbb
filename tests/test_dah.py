@@ -256,3 +256,57 @@ def test_access_hint_without_token():
         client(lambda request: httpx.Response(200), token="").apartments()
 
     assert "не задано" in access_hint(error.value)
+
+
+UUID = "3c0043ec-28b3-4fbf-97b8-0cad75528a6e"
+
+
+def test_document_is_deleted():
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200)
+
+    client(handler).delete_money_document(UUID)
+
+    [request] = requests
+    assert request.method == "DELETE"
+    assert request.url.path == f"/v1/document/money/{UUID}"
+    assert request.headers["authorization"] == f"Bearer {TOKEN}"
+
+
+@pytest.mark.parametrize("status", [400, 406])
+def test_deletion_refused_for_good(status):
+    dah = answering(status, json={"message": "edit_forbidden_period_closed"})
+
+    with pytest.raises(DahRejectedError, match="edit_forbidden_period_closed"):
+        dah.delete_money_document(UUID)
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_deletion_without_access(status):
+    with pytest.raises(DahAccessError):
+        answering(status).delete_money_document(UUID)
+
+
+@pytest.mark.parametrize("status", [404, 409, 500, 502])
+def test_deletion_with_an_odd_answer_is_unknown(status):
+    with pytest.raises(DahUnknownResultError):
+        answering(status).delete_money_document(UUID)
+
+
+def test_deletion_after_a_timeout_is_unknown():
+    with pytest.raises(DahUnknownResultError):
+        raising(httpx.ReadTimeout).delete_money_document(UUID)
+
+
+@pytest.mark.parametrize(
+    "bad", ["", "abc", "../v1/dictionary", f"{UUID}/x", f"{UUID}?x"]
+)
+def test_deletion_builds_the_address_only_from_a_uuid(bad):
+    def handler(request):
+        raise AssertionError("must not be sent")
+
+    with pytest.raises(DahRejectedError):
+        client(handler).delete_money_document(bad)

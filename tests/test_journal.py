@@ -317,3 +317,86 @@ def test_database_of_the_old_layout_is_upgraded_without_losing_rows(path):
     assert int(journal.register(PAY).prv_txn) > 7
     assert test.register(PAY).state is State.NEW
     assert Journal(path).get("555") == old
+
+
+def test_done_payment_may_be_cancelled_and_keeps_its_answer(journal):
+    sending(journal)
+    journal.mark_done(PAY.txn_id, "dah-id")
+
+    journal.mark_cancelled(PAY.txn_id)
+    payment = journal.get(PAY.txn_id)
+
+    assert payment.state is State.CANCELLED
+    assert (payment.result, payment.dah_document_id) == (0, "dah-id")
+    assert journal.start_sending(PAY.txn_id, DOCUMENT) is False
+
+
+@pytest.mark.parametrize("prepare", ["new", "sending", "queued", "unknown", "failed"])
+def test_only_a_done_payment_can_be_cancelled(journal, prepare):
+    journal.register(PAY)
+    if prepare != "new":
+        journal.start_sending(PAY.txn_id, DOCUMENT)
+    if prepare == "queued":
+        journal.mark_queued(PAY.txn_id)
+    if prepare == "unknown":
+        journal.mark_unknown(PAY.txn_id)
+    if prepare == "failed":
+        journal.mark_failed(PAY.txn_id, 5, "bad")
+
+    with pytest.raises(JournalError):
+        journal.mark_cancelled(PAY.txn_id)
+
+    assert journal.get(PAY.txn_id).state is not State.CANCELLED
+
+
+PREVIOUS_LAYOUT = """
+CREATE TABLE payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    txn_id TEXT NOT NULL,
+    test INTEGER NOT NULL DEFAULT 0,
+    state TEXT NOT NULL
+        CHECK (state IN
+            ('new', 'sending', 'done', 'queued', 'failed', 'unknown')),
+    account TEXT NOT NULL, amount TEXT NOT NULL, pay_type INTEGER NOT NULL,
+    txn_date TEXT NOT NULL, number TEXT, date TEXT, comment TEXT,
+    apartment_id TEXT, flow_item_id TEXT, dah_document_id TEXT,
+    result INTEGER, result_comment TEXT,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    UNIQUE (txn_id, test)
+);
+CREATE TABLE checks (
+    txn_id TEXT NOT NULL, test INTEGER NOT NULL DEFAULT 0,
+    result INTEGER NOT NULL, comment TEXT NOT NULL, created_at TEXT NOT NULL,
+    PRIMARY KEY (txn_id, test)
+);
+INSERT INTO payments (id, txn_id, test, state, account, amount, pay_type, txn_date,
+    result, result_comment, dah_document_id, created_at, updated_at)
+VALUES (3, '900', 0, 'done', '160128', '1.00', 4, '2026-12-01T22:37:10', 0, 'OK',
+    'doc', '2026-12-01T20:37:10+00:00', '2026-12-01T20:37:11+00:00'),
+    (4, '900', 1, 'done', '160128', '2.00', 4, '2026-12-01T22:40:10', 0, 'OK',
+    NULL, '2026-12-01T20:40:10+00:00', '2026-12-01T20:40:11+00:00');
+INSERT INTO checks VALUES ('800', 1, 5, 'test answer', '2026-12-01T20:00:00+00:00');
+"""
+
+
+def test_database_without_the_cancelled_state_is_upgraded_keeping_both_areas(path):
+    import sqlite3
+
+    path.parent.mkdir(parents=True)
+    with sqlite3.connect(path) as connection:
+        connection.executescript(PREVIOUS_LAYOUT)
+    connection.close()
+
+    journal = Journal(path)
+    test = Journal(path, test=True)
+
+    real = journal.get("900")
+    assert (real.prv_txn, real.state, real.amount) == ("3", State.DONE, Decimal("1.00"))
+    assert test.get("900").amount == Decimal("2.00")
+    assert test.get_check("800") == (5, "test answer")
+    assert journal.get_check("800") is None
+    # The new state works, and a second start changes nothing.
+    # Новий стан працює, а повторний запуск нічого не змінює.
+    journal.mark_cancelled("900")
+    assert Journal(path).get("900").state is State.CANCELLED
+    assert test.get("900").state is State.DONE

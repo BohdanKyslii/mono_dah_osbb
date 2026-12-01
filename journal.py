@@ -1,6 +1,6 @@
 """Payment journal in SQLite: one ``txn_id`` is sent to DAH at most once.
 
-States: new → sending → done / queued / failed / unknown. Only
+States: new → sending → done (→ cancelled) / queued / failed / unknown. Only
 :meth:`Journal.start_sending` gives the right to call DAH. A payment left in
 ``sending`` or ``unknown`` may already be in DAH, so it is never sent again; a
 person checks it. ``queued`` is accepted while DAH certainly has nothing.
@@ -45,7 +45,8 @@ CREATE TABLE IF NOT EXISTS payments (
     test INTEGER NOT NULL DEFAULT 0,
     state TEXT NOT NULL
         CHECK (state IN
-            ('new', 'sending', 'done', 'queued', 'failed', 'unknown')),
+            ('new', 'sending', 'done', 'queued', 'cancelled', 'failed',
+             'unknown')),
     account TEXT NOT NULL,
     amount TEXT NOT NULL,
     pay_type INTEGER NOT NULL,
@@ -92,6 +93,10 @@ class State(StrEnum):
     # Accepted, DAH certainly has nothing: the accountant loads it from a file.
     # Прийнято, у ДАХ точно нічого немає: бухгалтер завантажить із файла.
     QUEUED = "queued"
+    # The document was deleted in DAH by a person's command; the answer to the
+    # bank stays the same.
+    # Документ видалено в ДАХ командою людини; відповідь банку не змінюється.
+    CANCELLED = "cancelled"
     FAILED = "failed"
     UNKNOWN = "unknown"
 
@@ -135,13 +140,23 @@ class Payment:
     created_at: datetime
 
 
-def _is_old_layout(connection: sqlite3.Connection) -> bool:
-    """Tell whether the database was made before the test area existed.
+def _columns(connection: sqlite3.Connection, table: str) -> list[str]:
+    return [row[1] for row in connection.execute(f"PRAGMA table_info({table})")]
 
-    Каже, чи базу створено до появи тестової області.
+
+def _needs_upgrade(connection: sqlite3.Connection) -> bool:
+    """Tell whether the tables were made by an older version of the journal.
+
+    Каже, чи таблиці створено старішою версією журналу.
     """
-    columns = [row[1] for row in connection.execute("PRAGMA table_info(payments)")]
-    return bool(columns) and "test" not in columns
+    row = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'payments'"
+    ).fetchone()
+    if row is None:
+        return False
+    # The list of states is part of the table, so a new state needs a new table.
+    # Перелік станів є частиною таблиці, тож новий стан потребує нової таблиці.
+    return "test" not in _columns(connection, "payments") or "'cancelled'" not in row[0]
 
 
 def _upgrade_script(connection: sqlite3.Connection) -> str:
@@ -154,25 +169,33 @@ def _upgrade_script(connection: sqlite3.Connection) -> str:
     зберігає свій номер, тож ``prv_txn``, виданий monobank, лишається чинним.
     Усе виконується однією транзакцією.
     """
-    return (
-        "BEGIN IMMEDIATE;"
-        "ALTER TABLE payments RENAME TO payments_v1;"
-        "ALTER TABLE checks RENAME TO checks_v1;"
-        + SCHEMA
-        + """
+    test = "test" if "test" in _columns(connection, "payments") else "0"
+    rebuild_checks = "test" not in _columns(connection, "checks")
+    script = ["BEGIN IMMEDIATE;", "ALTER TABLE payments RENAME TO payments_old;"]
+    if rebuild_checks:
+        script.append("ALTER TABLE checks RENAME TO checks_old;")
+    script.append(SCHEMA)
+    script.append(
+        f"""
         INSERT INTO payments (id, txn_id, test, state, account, amount, pay_type,
             txn_date, number, date, comment, apartment_id, flow_item_id,
             dah_document_id, result, result_comment, created_at, updated_at)
-        SELECT id, txn_id, 0, state, account, amount, pay_type, txn_date, number,
-            date, comment, apartment_id, flow_item_id, dah_document_id, result,
-            result_comment, created_at, updated_at FROM payments_v1;
-        INSERT INTO checks (txn_id, test, result, comment, created_at)
-        SELECT txn_id, 0, result, comment, created_at FROM checks_v1;
-        DROP TABLE payments_v1;
-        DROP TABLE checks_v1;
-        COMMIT;
+        SELECT id, txn_id, {test}, state, account, amount, pay_type, txn_date,
+            number, date, comment, apartment_id, flow_item_id, dah_document_id,
+            result, result_comment, created_at, updated_at FROM payments_old;
+        DROP TABLE payments_old;
         """
     )
+    if rebuild_checks:
+        script.append(
+            """
+            INSERT INTO checks (txn_id, test, result, comment, created_at)
+            SELECT txn_id, 0, result, comment, created_at FROM checks_old;
+            DROP TABLE checks_old;
+            """
+        )
+    script.append("COMMIT;")
+    return "\n".join(script)
 
 
 def _now() -> str:
@@ -221,7 +244,7 @@ class Journal:
         with self._connect() as connection:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript(
-                _upgrade_script(connection) if _is_old_layout(connection) else SCHEMA
+                _upgrade_script(connection) if _needs_upgrade(connection) else SCHEMA
             )
 
     @contextmanager
@@ -363,6 +386,14 @@ class Journal:
             result_comment="OK",
         ):
             raise JournalError("the payment is already finished")
+
+    def mark_cancelled(self, txn_id: str) -> None:
+        """Record that a person deleted the document in DAH.
+
+        Записує, що людина видалила документ у ДАХ.
+        """
+        if not self._move(txn_id, (State.DONE,), State.CANCELLED):
+            raise JournalError("only a done payment can be cancelled")
 
     def mark_failed(self, txn_id: str, result: int, comment: str) -> None:
         """Record a final refusal: no document was or will be created.
