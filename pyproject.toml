@@ -13,7 +13,7 @@ ignore = ["D203", "D213", "D400", "D415"]
 
 [tool.mypy]
 python_version = "3.11"
-files = ["mob_gateway.py", "journal.py", "view_payments.py", "registry.py", "scripts"]
+files = ["mob_gateway.py", "journal.py", "dah.py", "view_payments.py", "registry.py", "scripts"]
 explicit_package_bases = true
 disallow_untyped_defs = true
 warn_unused_ignores = true
