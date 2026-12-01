@@ -25,6 +25,13 @@ Copy-Item .env.example .env
 .venv\Scripts\python dictionaries.py
 ```
 
+Зв'язок послуги зі статтею ДАХ (до зв'язку послуга не приймає гроші):
+
+```powershell
+.venv\Scripts\python services.py
+.venv\Scripts\python services.py link 1 <id статті з dictionaries.py>
+```
+
 ## Перевірки
 
 ```powershell
@@ -41,6 +48,7 @@ mob_gateway.py     застосунок FastAPI
 journal.py         журнал платежів у SQLite
 dah.py             клієнт відкритого API ДАХ
 dictionaries.py    копія довідників ДАХ у базі
+services.py        п'ять послуг і їхній зв'язок зі статтями ДАХ
 view_payments.py   перегляд платежів (ще не реалізовано)
 registry.py        реєстр платежів (ще не реалізовано)
 deploy/            systemd, nginx, install.sh (на сервері ще не перевірялися)
