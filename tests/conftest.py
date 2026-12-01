@@ -35,9 +35,23 @@ def gateway(tmp_path):
 
     Дає кожному тесту власну порожню базу замість спільної.
     """
+    import httpx
+    from pydantic import SecretStr
+
+    from dah import DahClient
     from mob_gateway import Gateway, app, get_gateway
 
-    database = Gateway.open(tmp_path / "payments.sqlite3")
+    def forbidden(request):
+        raise AssertionError("a test must not reach DAH")
+
+    # Tests that need DAH give the gateway their own client.
+    # Тести, яким потрібен ДАХ, дають шлюзу власного клієнта.
+    blocked = DahClient(
+        "http://dah.invalid",
+        SecretStr("fake"),
+        transport=httpx.MockTransport(forbidden),
+    )
+    database = Gateway.open(tmp_path / "payments.sqlite3", dah=blocked)
     app.dependency_overrides[get_gateway] = lambda: database
     yield database
     app.dependency_overrides.clear()

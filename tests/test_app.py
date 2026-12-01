@@ -37,7 +37,9 @@ def test_payment_never_accepts_money_yet():
     assert response.content.startswith(b"<?xml")
     root = ElementTree.fromstring(response.content)
     assert root.findtext("txn_id") == "1234567"
-    assert root.findtext("result") == "1"
+    # Nothing is set up, so no service is linked: money is not accepted.
+    # Нічого не налаштовано, тож жодна послуга не зв'язана: гроші не приймаються.
+    assert root.findtext("result") == "7"
 
 
 def test_too_long_txn_id_is_rejected():

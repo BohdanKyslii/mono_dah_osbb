@@ -137,10 +137,10 @@ def test_endpoint_without_parameters_answers_with_xml():
     assert tags(response.content)["result"] == "2"
 
 
-def test_correct_pay_is_not_accepted_yet():
+def test_pay_is_not_accepted_without_a_linked_service():
     response = client.get("/monobank/", params=PAY)
 
-    assert tags(response.content)["result"] == "1"
+    assert tags(response.content)["result"] == "7"
 
 
 def test_check_response_fields():

@@ -204,3 +204,68 @@ def test_temporary_check_answer_is_not_kept(journal, result):
     assert journal.save_check("77", result, "later") is False
 
     assert journal.get_check("77") is None
+
+
+def test_queued_payment_is_accepted_and_never_sent_again(journal):
+    sending(journal)
+
+    journal.mark_queued(PAY.txn_id)
+    payment = journal.get(PAY.txn_id)
+
+    assert payment.state is State.QUEUED
+    assert (payment.result, payment.comment) == (0, "OK")
+    assert payment.dah_document_id is None
+    assert journal.start_sending(PAY.txn_id, DOCUMENT) is False
+
+
+def test_new_payment_may_be_queued_directly(journal):
+    journal.register(PAY)
+
+    journal.mark_queued(PAY.txn_id)
+
+    assert journal.get(PAY.txn_id).state is State.QUEUED
+
+
+@pytest.mark.parametrize("finish", ["mark_unknown", "mark_queued"])
+def test_unknown_payment_cannot_be_queued_or_changed(journal, finish):
+    sending(journal)
+    journal.mark_unknown(PAY.txn_id)
+
+    with pytest.raises(JournalError):
+        getattr(journal, finish)(PAY.txn_id)
+
+    assert journal.get(PAY.txn_id).state is State.UNKNOWN
+
+
+def test_test_area_is_separate(path):
+    real = Journal(path)
+    test = Journal(path, test=True)
+
+    real.register(PAY)
+
+    assert test.get(PAY.txn_id) is None
+    test.register(PAY)
+    test.accept_test(PAY.txn_id)
+    assert test.get(PAY.txn_id).state is State.DONE
+    assert real.get(PAY.txn_id).state is State.NEW
+    assert real.start_sending(PAY.txn_id, DOCUMENT) is True
+
+
+def test_test_area_has_its_own_check_answers(path):
+    real = Journal(path)
+    test = Journal(path, test=True)
+
+    test.save_check("77", 5, "test")
+
+    assert real.get_check("77") is None
+    assert real.save_check("77", 0, "real") is True
+    assert test.get_check("77") == (5, "test")
+
+
+def test_only_the_test_area_accepts_without_dah(journal):
+    journal.register(PAY)
+
+    with pytest.raises(JournalError):
+        journal.accept_test(PAY.txn_id)
+
+    assert journal.get(PAY.txn_id).state is State.NEW

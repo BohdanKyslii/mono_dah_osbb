@@ -1,12 +1,15 @@
 """Payment gateway between monobank and DAH.
 
-``check`` is answered from the local copy of DAH dictionaries. ``pay`` is not
-processed yet: a correct request is answered with the temporary error code, so
-no money is accepted.
+``check`` is answered from the local copy of DAH dictionaries. ``pay`` creates one
+money document in DAH per ``txn_id``. When DAH certainly created nothing, the
+payment is queued for a file and accepted; when the result is unknown, it is never
+sent again and monobank gets code 90. ``/monobank/test/`` never reaches DAH.
 
 Шлюз платежів між monobank і ДАХ. ``check`` відповідає за локальною копією
-довідників ДАХ. ``pay`` ще не обробляється: на коректний запит повертається код
-тимчасової помилки, тож гроші не приймаються.
+довідників ДАХ. ``pay`` створює один документ «Надходження коштів» у ДАХ на
+``txn_id``. Якщо ДАХ точно нічого не створив, платіж ставиться в чергу для файла й
+приймається; якщо результат невідомий, він не надсилається повторно, а банк
+отримує код 90. ``/monobank/test/`` до ДАХ не доходить.
 """
 
 import logging
@@ -26,9 +29,14 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from dah import (
+    DahClient,
+    DahRejectedError,
+    DahUnavailableError,
+)
 from dictionaries import Dictionaries
-from journal import Journal
-from services import ServiceError, Services
+from journal import Document, Journal, JournalError, Payment, State
+from services import Resolved, ServiceError, Services
 
 logger = logging.getLogger("mob_gateway")
 
@@ -36,6 +44,9 @@ logger = logging.getLogger("mob_gateway")
 # Код monobank: тимчасова помилка, повторити запит пізніше.
 RESULT_OK = 0
 RESULT_TEMPORARY_ERROR = 1
+# The payment is not finished; monobank asks again later.
+# Платіж не завершено; monobank запитає знову пізніше.
+RESULT_PAYMENT_PENDING = 90
 # Fatal errors: monobank does not repeat the request.
 # Фатальні помилки: monobank не повторює запит.
 RESULT_FATAL_ERROR = 2
@@ -237,22 +248,32 @@ def health() -> dict[str, str]:
 
 @dataclass(frozen=True)
 class Gateway:
-    """Everything stored in the database of the gateway.
+    """Everything the gateway works with.
 
-    Усе, що зберігається в базі шлюзу.
+    Усе, з чим працює шлюз.
     """
 
     journal: Journal
+    # The same database, but a separate area: test payments never meet real ones.
+    # Та сама база, але окрема область: тестові платежі не стикаються зі справжніми.
+    test_journal: Journal
     dictionaries: Dictionaries
     services: Services
+    dah: DahClient
 
     @classmethod
-    def open(cls, path: str | Path) -> "Gateway":
+    def open(cls, path: str | Path, dah: DahClient | None = None) -> "Gateway":
         """Open (and create) the database at ``path``.
 
         Відкриває (і створює) базу за адресою ``path``.
         """
-        return cls(Journal(path), Dictionaries(path), Services(path))
+        return cls(
+            Journal(path),
+            Journal(path, test=True),
+            Dictionaries(path),
+            Services(path),
+            dah or DahClient(settings.dah_api_url, settings.dah_api_token),
+        )
 
 
 @lru_cache(maxsize=1)
@@ -289,12 +310,19 @@ def require_monobank_ip(request: Request) -> None:
         raise HTTPException(status_code=403, detail="forbidden")
 
 
-def check_answer(gateway: Gateway, request: PaymentRequest) -> tuple[int, str]:
+def _scope(gateway: Gateway, test: bool) -> Journal:
+    return gateway.test_journal if test else gateway.journal
+
+
+def check_answer(
+    gateway: Gateway, request: PaymentRequest, test: bool = False
+) -> tuple[int, str]:
     """Return the result code and the comment for a ``check`` request.
 
     Повертає код результату й коментар для запиту ``check``.
     """
-    stored = gateway.journal.get_check(request.txn_id)
+    journal = _scope(gateway, test)
+    stored = journal.get_check(request.txn_id)
     if stored is not None:
         # A repeated txn_id gets the previous answer, whatever else it carries.
         # Повторний txn_id отримує попередню відповідь, що б іще він не містив.
@@ -312,8 +340,157 @@ def check_answer(gateway: Gateway, request: PaymentRequest) -> tuple[int, str]:
             result = (RESULT_INVALID_ACCOUNT, "Приміщення не знайдено")
     except ServiceError as error:
         result = (error.result, error.comment)
-    gateway.journal.save_check(request.txn_id, *result)
+    journal.save_check(request.txn_id, *result)
     return result
+
+
+@dataclass(frozen=True)
+class PayAnswer:
+    """What monobank is told about a ``pay`` request.
+
+    Що кажуть monobank про запит ``pay``.
+    """
+
+    result: int
+    comment: str
+    # Set when the payment is accepted.
+    # Заповнено, коли платіж прийнято.
+    payment: Payment | None = None
+
+
+PENDING = PayAnswer(RESULT_PAYMENT_PENDING, "Проведення платежу не завершено")
+TEMPORARY = PayAnswer(RESULT_TEMPORARY_ERROR, "Тимчасова помилка")
+
+
+def _stored_answer(payment: Payment) -> PayAnswer:
+    """Return the answer that follows from the state of a known payment.
+
+    Повертає відповідь, що випливає зі стану відомого платежу.
+    """
+    if payment.state in (State.DONE, State.QUEUED):
+        return PayAnswer(RESULT_OK, "OK", payment)
+    if payment.state is State.FAILED:
+        return PayAnswer(payment.result or RESULT_FATAL_ERROR, payment.comment or "")
+    if payment.state is State.NEW:
+        return TEMPORARY
+    # SENDING or UNKNOWN: DAH may already have the document.
+    # SENDING або UNKNOWN: документ уже міг потрапити в ДАХ.
+    return PENDING
+
+
+@dataclass(frozen=True)
+class _Accepted:
+    resolved: Resolved
+    apartment_id: str
+    apartment_number: str
+
+
+@dataclass(frozen=True)
+class _Refused:
+    result: int
+    comment: str
+    # A temporary refusal is not written down: the next request is judged anew.
+    # Тимчасова відмова не записується: наступний запит оцінюється наново.
+    record: bool = True
+
+
+def _validate(gateway: Gateway, request: PaymentRequest) -> _Accepted | _Refused:
+    try:
+        resolved = gateway.services.resolve(
+            request.pay_type, request.account, request.amount
+        )
+    except ServiceError as error:
+        return _Refused(error.result, error.comment)
+    if gateway.dictionaries.synced_at() is None:
+        return _Refused(RESULT_TEMPORARY_ERROR, "Довідники ще не завантажено", False)
+    apartment = gateway.dictionaries.find_apartment(resolved.account)
+    if apartment is None:
+        return _Refused(RESULT_INVALID_ACCOUNT, "Приміщення не знайдено")
+    number = apartment.number or resolved.account[3:].lstrip("0")
+    return _Accepted(resolved, apartment.id, number)
+
+
+def _document(request: PaymentRequest, accepted: _Accepted) -> Document:
+    """Build the document for DAH; the same request gives the same document.
+
+    Формує документ для ДАХ; той самий запит дає той самий документ.
+    """
+    service = accepted.resolved.service
+    assert request.txn_date is not None
+    assert service.flow_item_id is not None
+    return Document(
+        number=request.txn_id,
+        date=request.txn_date.strftime("%Y-%m-%dT%H:%M"),
+        comment=service.purpose(accepted.resolved.account, accepted.apartment_number),
+        apartment_id=accepted.apartment_id,
+        flow_item_id=service.flow_item_id,
+    )
+
+
+def _send(
+    gateway: Gateway, journal: Journal, request: PaymentRequest, document: Document
+) -> None:
+    """Call DAH once and record what is known about the document.
+
+    Раз звертається до ДАХ і записує, що відомо про документ.
+    """
+    txn_id = request.txn_id
+    try:
+        document_id = gateway.dah.create_money_document(document, request.amount)
+    except DahRejectedError:
+        journal.mark_failed(txn_id, RESULT_FATAL_ERROR, "Платіж відхилено ДАХ")
+    except DahUnavailableError:
+        # DAH certainly created nothing: the accountant loads it from a file.
+        # ДАХ точно нічого не створив: бухгалтер завантажить із файла.
+        journal.mark_queued(txn_id)
+    except Exception as error:  # noqa: BLE001
+        # The result is unknown, also after a bug of ours: never send it again.
+        # Результат невідомий, у тому числі після нашої помилки: не повторювати.
+        logger.warning("DAH call not finished: %s", type(error).__name__)
+        journal.mark_unknown(txn_id)
+    else:
+        journal.mark_done(txn_id, document_id)
+
+
+def pay_answer(
+    gateway: Gateway, request: PaymentRequest, test: bool = False
+) -> PayAnswer:
+    """Process a ``pay`` request; one ``txn_id`` is sent to DAH at most once.
+
+    Обробляє запит ``pay``; один ``txn_id`` іде в ДАХ щонайбільше раз.
+    """
+    journal = _scope(gateway, test)
+    known = journal.get(request.txn_id)
+    if known is not None:
+        same = (known.account, known.amount, known.pay_type) == (
+            request.account,
+            request.amount,
+            request.pay_type,
+        )
+        if not same:
+            return PayAnswer(RESULT_FATAL_ERROR, "txn_id уже використано")
+        if known.state is not State.NEW:
+            return _stored_answer(known)
+
+    verdict = _validate(gateway, request)
+    if isinstance(verdict, _Refused) and not verdict.record:
+        return PayAnswer(verdict.result, verdict.comment)
+    try:
+        journal.register(request)
+        if isinstance(verdict, _Refused):
+            journal.mark_failed(request.txn_id, verdict.result, verdict.comment)
+        elif test:
+            journal.accept_test(request.txn_id)
+        else:
+            document = _document(request, verdict)
+            if journal.start_sending(request.txn_id, document):
+                _send(gateway, journal, request, document)
+    except JournalError:
+        # Another request finished or took this payment first: read the outcome.
+        # Інший запит першим завершив або забрав цей платіж: читаємо результат.
+        pass
+    payment = journal.get(request.txn_id)
+    return TEMPORARY if payment is None else _stored_answer(payment)
 
 
 def _xml_txn_id(request: Request) -> str:
@@ -323,28 +500,54 @@ def _xml_txn_id(request: Request) -> str:
     return txn_id if TXN_ID_RE.fullmatch(txn_id) else ""
 
 
-@app.get("/monobank/", dependencies=[Depends(require_monobank_ip)])
-@app.get("/monobank/test/", dependencies=[Depends(require_monobank_ip)])
-def monobank(
-    request: Request, gateway: Annotated[Gateway, Depends(get_gateway)]
-) -> Response:
-    """Answer ``check`` and ``pay``; ``pay`` is not implemented yet.
-
-    Відповідає на ``check`` і ``pay``; ``pay`` ще не реалізовано.
-    """
+def _handle(request: Request, gateway: Gateway, test: bool) -> Response:
     try:
         parsed = parse_request(request.query_params)
     except RequestError as error:
         return build_response(_xml_txn_id(request), error.result, error.comment)
-    if parsed.command == "pay":
-        return build_response(
-            parsed.txn_id, RESULT_TEMPORARY_ERROR, "Сервіс ще не працює"
-        )
     try:
-        result, comment = check_answer(gateway, parsed)
+        if parsed.command == "pay":
+            answer = pay_answer(gateway, parsed, test)
+        else:
+            result, comment = check_answer(gateway, parsed, test)
+            answer = PayAnswer(result, comment)
     except sqlite3.Error as error:
         # Only the type: the message may quote the request.
         # Лише тип: повідомлення може цитувати запит.
-        logger.warning("check failed: %s", type(error).__name__)
-        result, comment = RESULT_TEMPORARY_ERROR, "Тимчасова помилка"
-    return build_response(parsed.txn_id, result, comment)
+        logger.warning("database error: %s", type(error).__name__)
+        # After a failure of ``pay`` the document may already be in DAH.
+        # Після збою ``pay`` документ уже міг потрапити в ДАХ.
+        answer = PENDING if parsed.command == "pay" else TEMPORARY
+    if parsed.command == "pay" and answer.payment is not None:
+        payment = answer.payment
+        return build_pay_response(
+            parsed.txn_id,
+            payment.prv_txn,
+            payment.created_at,
+            payment.amount,
+            answer.result,
+            answer.comment,
+        )
+    return build_response(parsed.txn_id, answer.result, answer.comment)
+
+
+@app.get("/monobank/", dependencies=[Depends(require_monobank_ip)])
+def monobank(
+    request: Request, gateway: Annotated[Gateway, Depends(get_gateway)]
+) -> Response:
+    """Answer ``check`` and ``pay`` of monobank.
+
+    Відповідає на ``check`` і ``pay`` від monobank.
+    """
+    return _handle(request, gateway, test=False)
+
+
+@app.get("/monobank/test/", dependencies=[Depends(require_monobank_ip)])
+def monobank_test(
+    request: Request, gateway: Annotated[Gateway, Depends(get_gateway)]
+) -> Response:
+    """Like the real point, but ``pay`` is only recorded and never reaches DAH.
+
+    Як справжня точка, але ``pay`` лише записується й до ДАХ не доходить.
+    """
+    return _handle(request, gateway, test=True)

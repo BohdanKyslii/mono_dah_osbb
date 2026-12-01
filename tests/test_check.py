@@ -162,16 +162,6 @@ def test_check_does_not_touch_the_network_or_make_a_payment(gateway, monkeypatch
     assert gateway.journal.get(CHECK["txn_id"]) is None
 
 
-def test_pay_is_still_not_accepted(gateway):
-    fill(gateway)
-    pay = CHECK | {"command": "pay", "txn_date": "20050815120133"}
-
-    response = client().get("/monobank/", params=pay)
-
-    assert answer(response)[0] == "1"
-    assert gateway.journal.get_check(CHECK["txn_id"]) is None
-
-
 def test_database_failure_is_a_temporary_error(gateway, monkeypatch):
     import sqlite3
 

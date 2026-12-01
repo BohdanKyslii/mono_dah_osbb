@@ -39,9 +39,11 @@ LOCK_TIMEOUT = 2.0
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS payments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    txn_id TEXT NOT NULL UNIQUE,
+    txn_id TEXT NOT NULL,
+    test INTEGER NOT NULL DEFAULT 0,
     state TEXT NOT NULL
-        CHECK (state IN ('new', 'sending', 'done', 'failed', 'unknown')),
+        CHECK (state IN
+            ('new', 'sending', 'done', 'queued', 'failed', 'unknown')),
     account TEXT NOT NULL,
     amount TEXT NOT NULL,
     pay_type INTEGER NOT NULL,
@@ -55,13 +57,16 @@ CREATE TABLE IF NOT EXISTS payments (
     result INTEGER,
     result_comment TEXT,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    UNIQUE (txn_id, test)
 );
 CREATE TABLE IF NOT EXISTS checks (
-    txn_id TEXT PRIMARY KEY,
+    txn_id TEXT NOT NULL,
+    test INTEGER NOT NULL DEFAULT 0,
     result INTEGER NOT NULL,
     comment TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (txn_id, test)
 );
 """
 
@@ -82,6 +87,9 @@ class State(StrEnum):
     NEW = "new"
     SENDING = "sending"
     DONE = "done"
+    # Accepted, DAH certainly has nothing: the accountant loads it from a file.
+    # Прийнято, у ДАХ точно нічого немає: бухгалтер завантажить із файла.
+    QUEUED = "queued"
     FAILED = "failed"
     UNKNOWN = "unknown"
 
@@ -155,11 +163,17 @@ class Journal:
     Доступ до журналу; безпечний для кількох потоків і процесів.
     """
 
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path, *, test: bool = False) -> None:
         """Create the database and the tables if they do not exist.
 
-        Створює базу й таблиці, якщо їх немає.
+        ``test`` selects the test area: the same database, but its own payments
+        and answers, which never meet the real ones.
+
+        Створює базу й таблиці, якщо їх немає. ``test`` обирає тестову область:
+        та сама база, але власні платежі й відповіді, які ніколи не змішуються зі
+        справжніми.
         """
+        self._test = int(test)
         self._path = Path(path)
         self._path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as connection:
@@ -189,7 +203,8 @@ class Journal:
         """
         with self._connect() as connection:
             row = connection.execute(
-                "SELECT * FROM payments WHERE txn_id = ?", (txn_id,)
+                "SELECT * FROM payments WHERE txn_id = ? AND test = ?",
+                (txn_id, self._test),
             ).fetchone()
         return None if row is None else _payment(row)
 
@@ -208,11 +223,13 @@ class Journal:
         now = _now()
         with self._connect() as connection:
             connection.execute(
-                "INSERT INTO payments (txn_id, state, account, amount, pay_type,"
-                " txn_date, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-                " ON CONFLICT (txn_id) DO NOTHING",
+                "INSERT INTO payments (txn_id, test, state, account, amount, pay_type,"
+                " txn_date, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                " ON CONFLICT (txn_id, test) DO NOTHING",
                 (
                     request.txn_id,
+                    self._test,
                     State.NEW,
                     request.account,
                     f"{request.amount:.2f}",
@@ -246,8 +263,8 @@ class Journal:
         with self._connect() as connection:
             cursor = connection.execute(
                 f"UPDATE payments SET {assignments}"
-                f" WHERE txn_id = ? AND state IN ({marks})",
-                (*columns.values(), txn_id, *sources),
+                f" WHERE txn_id = ? AND test = ? AND state IN ({marks})",
+                (*columns.values(), txn_id, self._test, *sources),
             )
         return cursor.rowcount == 1
 
@@ -272,6 +289,36 @@ class Journal:
             result_comment="OK",
         ):
             raise JournalError("only a payment being sent can be done")
+
+    def mark_queued(self, txn_id: str) -> None:
+        """Accept the payment for a file: DAH certainly created nothing.
+
+        Приймає платіж для файла: ДАХ точно нічого не створив.
+        """
+        if not self._move(
+            txn_id,
+            (State.NEW, State.SENDING),
+            State.QUEUED,
+            result=0,
+            result_comment="OK",
+        ):
+            raise JournalError("the payment is already finished")
+
+    def accept_test(self, txn_id: str) -> None:
+        """Finish a test payment: it is only recorded, DAH is never used.
+
+        Завершує тестовий платіж: його лише записано, ДАХ не використовується.
+        """
+        if not self._test:
+            raise JournalError("only the test area accepts without DAH")
+        if not self._move(
+            txn_id,
+            (State.NEW,),
+            State.DONE,
+            result=0,
+            result_comment="OK",
+        ):
+            raise JournalError("the payment is already finished")
 
     def mark_failed(self, txn_id: str, result: int, comment: str) -> None:
         """Record a final refusal: no document was or will be created.
@@ -314,9 +361,9 @@ class Journal:
             return False
         with self._connect() as connection:
             cursor = connection.execute(
-                "INSERT INTO checks (txn_id, result, comment, created_at)"
-                " VALUES (?, ?, ?, ?) ON CONFLICT (txn_id) DO NOTHING",
-                (txn_id, result, comment, _now()),
+                "INSERT INTO checks (txn_id, test, result, comment, created_at)"
+                " VALUES (?, ?, ?, ?, ?) ON CONFLICT (txn_id, test) DO NOTHING",
+                (txn_id, self._test, result, comment, _now()),
             )
         return cursor.rowcount == 1
 
@@ -327,6 +374,7 @@ class Journal:
         """
         with self._connect() as connection:
             row = connection.execute(
-                "SELECT result, comment FROM checks WHERE txn_id = ?", (txn_id,)
+                "SELECT result, comment FROM checks WHERE txn_id = ? AND test = ?",
+                (txn_id, self._test),
             ).fetchone()
         return None if row is None else (row["result"], row["comment"])
