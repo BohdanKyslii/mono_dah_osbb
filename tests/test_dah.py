@@ -19,6 +19,7 @@ from dah import (
     DahUnknownResultError,
     FlowItem,
     Service,
+    access_hint,
 )
 from journal import Document
 
@@ -225,3 +226,30 @@ def test_broken_dictionary_answer(dah):
     # Читання нічого не змінює в ДАХ, тому його завжди можна повторити.
     with pytest.raises(DahUnavailableError):
         dah.apartments()
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("access_denied_api_disabled", "вимкнено"),
+        ("access_denied_by_tariff", "тариф"),
+        ("invalid_access_token", "недійсний"),
+        ("missing_access_token", "не передано"),
+        ("access_denied", "не має прав"),
+        ("something_new", "Перевірте токен"),
+    ],
+)
+def test_access_hint_tells_the_cause(message, expected):
+    dah = answering(403, json={"message": message})
+
+    with pytest.raises(DahAccessError) as error:
+        dah.apartments()
+
+    assert expected in access_hint(error.value)
+
+
+def test_access_hint_without_token():
+    with pytest.raises(DahAccessError) as error:
+        client(lambda request: httpx.Response(200), token="").apartments()
+
+    assert "не задано" in access_hint(error.value)

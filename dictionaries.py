@@ -29,6 +29,7 @@ from dah import (
     DahUnavailableError,
     FlowItem,
     Service,
+    access_hint,
 )
 
 # Nobody waits for this command, unlike a request of monobank.
@@ -205,11 +206,23 @@ def sync(client: DahClient, store: Dictionaries) -> Summary:
     )
 
 
+def utf8_output() -> None:
+    """Write Ukrainian text as UTF-8 also when the output is a pipe or a file.
+
+    Пише український текст у UTF-8 і тоді, коли вивід іде в канал чи файл.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8")
+
+
 def main() -> int:
     """Copy the dictionaries and print counts and flow items.
 
     Копіює довідники та виводить кількості й статті руху коштів.
     """
+    utf8_output()
     # Imported here: the application will import this module itself.
     # Імпорт тут: застосунок сам імпортуватиме цей модуль.
     from mob_gateway import settings
@@ -221,10 +234,7 @@ def main() -> int:
     try:
         summary = sync(client, store)
     except DahAccessError as error:
-        print(
-            f"ДАХ не дає доступу: {error}. Перевірте DAH_API_TOKEN у .env.",
-            file=sys.stderr,
-        )
+        print(f"ДАХ не дає доступу ({error}). {access_hint(error)}", file=sys.stderr)
         return 1
     except DahError as error:
         print(f"Довідники не оновлено: {error}", file=sys.stderr)

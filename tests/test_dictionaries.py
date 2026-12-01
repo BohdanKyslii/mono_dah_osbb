@@ -132,3 +132,41 @@ def test_command_without_token_fails_and_sends_nothing(tmp_path, monkeypatch, ca
 
     assert dictionaries.main() == 1
     assert "DAH_API_TOKEN" in capsys.readouterr().err
+
+
+def test_command_explains_a_disabled_api(tmp_path, monkeypatch, capsys):
+    from mob_gateway import settings
+
+    def refuse(request):
+        return httpx.Response(403, json={"message": "access_denied_api_disabled"})
+
+    monkeypatch.setattr(settings, "db_path", str(tmp_path / "db.sqlite3"))
+    monkeypatch.setattr(settings, "dah_api_token", SecretStr("fake"))
+    monkeypatch.setattr(
+        dictionaries,
+        "DahClient",
+        lambda url, token, timeout: DahClient(
+            url, token, timeout=timeout, transport=httpx.MockTransport(refuse)
+        ),
+    )
+
+    assert dictionaries.main() == 1
+
+    error = capsys.readouterr().err
+    assert "access_denied_api_disabled" in error
+    assert "вимкнено" in error
+    assert "DAH_API_TOKEN" not in error
+
+
+def test_ukrainian_text_is_utf8_in_a_pipe(monkeypatch):
+    import io
+    import sys
+
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252"))
+
+    dictionaries.utf8_output()
+    print("Приміщень")
+    sys.stdout.flush()
+
+    assert raw.getvalue().decode("utf-8").strip() == "Приміщень"

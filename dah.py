@@ -120,6 +120,34 @@ def _error_code(response: httpx.Response) -> str:
     return f"HTTP {response.status_code}"
 
 
+# What to tell a person for each access error; the first match wins.
+# Що сказати людині про кожну помилку доступу; діє перший збіг.
+ACCESS_HINTS = (
+    (
+        "access_denied_api_disabled",
+        "Відкритий API вимкнено для вашого об'єднання. Увімкніть його в "
+        "кабінеті ДАХ або зверніться до підтримки ДАХ.",
+    ),
+    ("access_denied_by_tariff", "Поточний тариф ДАХ не дозволяє відкритий API."),
+    ("invalid_access_token", "Токен недійсний. Перевірте DAH_API_TOKEN у .env."),
+    ("missing_access_token", "Токен не передано. Перевірте DAH_API_TOKEN у .env."),
+    ("token is not set", "Токен не задано. Впишіть DAH_API_TOKEN у .env."),
+    ("access_denied", "Токен не має прав на цей запит."),
+)
+
+
+def access_hint(error: DahAccessError) -> str:
+    """Return a hint for a person: what to check after this access error.
+
+    Повертає підказку для людини: що перевірити після цієї помилки доступу.
+    """
+    text = str(error)
+    for marker, hint in ACCESS_HINTS:
+        if marker in text:
+            return hint
+    return "Перевірте токен і доступ до API в ДАХ."
+
+
 class DahClient:
     """Calls of the open DAH API with a bearer token.
 

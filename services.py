@@ -300,8 +300,10 @@ def main(argv: list[str] | None = None) -> int:
     """
     # Imported here: the application will import this module itself.
     # Імпорт тут: застосунок сам імпортуватиме цей модуль.
-    from dictionaries import Dictionaries
+    from dictionaries import Dictionaries, utf8_output
     from mob_gateway import settings
+
+    utf8_output()
 
     args = sys.argv[1:] if argv is None else argv
     store = Services(settings.db_path)
