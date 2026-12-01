@@ -41,7 +41,10 @@ def gateway(tmp_path):
     from dah import DahClient
     from mob_gateway import Gateway, app, get_gateway
 
+    reached = []
+
     def forbidden(request):
+        reached.append(request)
         raise AssertionError("a test must not reach DAH")
 
     # Tests that need DAH give the gateway their own client.
@@ -55,3 +58,6 @@ def gateway(tmp_path):
     app.dependency_overrides[get_gateway] = lambda: database
     yield database
     app.dependency_overrides.clear()
+    # The application would turn the error above into "unknown": check here.
+    # Застосунок перетворив би помилку вище на «невідомо»: перевіряємо тут.
+    assert not reached, "a test reached DAH"

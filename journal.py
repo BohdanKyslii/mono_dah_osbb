@@ -1,14 +1,16 @@
 """Payment journal in SQLite: one ``txn_id`` is sent to DAH at most once.
 
-States: new → sending → done / failed / unknown. Only :meth:`Journal.start_sending`
-gives the right to call DAH. A payment left in ``sending`` or ``unknown`` may
-already be in DAH, so it is never sent again; a person checks it.
+States: new → sending → done / queued / failed / unknown. Only
+:meth:`Journal.start_sending` gives the right to call DAH. A payment left in
+``sending`` or ``unknown`` may already be in DAH, so it is never sent again; a
+person checks it. ``queued`` is accepted while DAH certainly has nothing.
 
 Журнал платежів у SQLite: один ``txn_id`` надсилається в ДАХ щонайбільше раз.
 
-Стани: new → sending → done / failed / unknown. Право викликати ДАХ дає лише
-:meth:`Journal.start_sending`. Платіж, що лишився в ``sending`` чи ``unknown``,
-міг уже потрапити в ДАХ, тому вдруге не надсилається; його перевіряє людина.
+Стани: new → sending → done / queued / failed / unknown. Право викликати ДАХ дає
+лише :meth:`Journal.start_sending`. Платіж, що лишився в ``sending`` чи
+``unknown``, міг уже потрапити в ДАХ, тому вдруге не надсилається; його перевіряє
+людина. ``queued`` — прийнято, а в ДАХ точно нічого немає.
 """
 
 import sqlite3
@@ -133,6 +135,46 @@ class Payment:
     created_at: datetime
 
 
+def _is_old_layout(connection: sqlite3.Connection) -> bool:
+    """Tell whether the database was made before the test area existed.
+
+    Каже, чи базу створено до появи тестової області.
+    """
+    columns = [row[1] for row in connection.execute("PRAGMA table_info(payments)")]
+    return bool(columns) and "test" not in columns
+
+
+def _upgrade_script(connection: sqlite3.Connection) -> str:
+    """Return a script that moves the old rows into the new tables.
+
+    Every old row keeps its number, so ``prv_txn`` given to monobank stays valid.
+    Everything is done in one transaction.
+
+    Повертає скрипт, що переносить старі записи в нові таблиці. Кожен запис
+    зберігає свій номер, тож ``prv_txn``, виданий monobank, лишається чинним.
+    Усе виконується однією транзакцією.
+    """
+    return (
+        "BEGIN IMMEDIATE;"
+        "ALTER TABLE payments RENAME TO payments_v1;"
+        "ALTER TABLE checks RENAME TO checks_v1;"
+        + SCHEMA
+        + """
+        INSERT INTO payments (id, txn_id, test, state, account, amount, pay_type,
+            txn_date, number, date, comment, apartment_id, flow_item_id,
+            dah_document_id, result, result_comment, created_at, updated_at)
+        SELECT id, txn_id, 0, state, account, amount, pay_type, txn_date, number,
+            date, comment, apartment_id, flow_item_id, dah_document_id, result,
+            result_comment, created_at, updated_at FROM payments_v1;
+        INSERT INTO checks (txn_id, test, result, comment, created_at)
+        SELECT txn_id, 0, result, comment, created_at FROM checks_v1;
+        DROP TABLE payments_v1;
+        DROP TABLE checks_v1;
+        COMMIT;
+        """
+    )
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
@@ -178,7 +220,9 @@ class Journal:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as connection:
             connection.execute("PRAGMA journal_mode=WAL")
-            connection.executescript(SCHEMA)
+            connection.executescript(
+                _upgrade_script(connection) if _is_old_layout(connection) else SCHEMA
+            )
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:

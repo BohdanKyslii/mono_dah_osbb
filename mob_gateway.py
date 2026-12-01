@@ -439,9 +439,12 @@ def _send(
         document_id = gateway.dah.create_money_document(document, request.amount)
     except DahRejectedError:
         journal.mark_failed(txn_id, RESULT_FATAL_ERROR, "Платіж відхилено ДАХ")
-    except DahUnavailableError:
+    except DahUnavailableError as error:
         # DAH certainly created nothing: the accountant loads it from a file.
-        # ДАХ точно нічого не створив: бухгалтер завантажить із файла.
+        # Say so in the log: nobody else would learn that DAH is not receiving.
+        # ДАХ точно нічого не створив: бухгалтер завантажить із файла. Пишемо це в
+        # лог: інакше ніхто не дізнається, що ДАХ не приймає платежі.
+        logger.warning("payment queued, DAH did not take it: %s", error)
         journal.mark_queued(txn_id)
     except Exception as error:  # noqa: BLE001
         # The result is unknown, also after a bug of ours: never send it again.

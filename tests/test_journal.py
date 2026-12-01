@@ -269,3 +269,51 @@ def test_only_the_test_area_accepts_without_dah(journal):
         journal.accept_test(PAY.txn_id)
 
     assert journal.get(PAY.txn_id).state is State.NEW
+
+
+OLD_LAYOUT = """
+CREATE TABLE payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    txn_id TEXT NOT NULL UNIQUE,
+    state TEXT NOT NULL
+        CHECK (state IN ('new', 'sending', 'done', 'failed', 'unknown')),
+    account TEXT NOT NULL, amount TEXT NOT NULL, pay_type INTEGER NOT NULL,
+    txn_date TEXT NOT NULL, number TEXT, date TEXT, comment TEXT,
+    apartment_id TEXT, flow_item_id TEXT, dah_document_id TEXT,
+    result INTEGER, result_comment TEXT,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE checks (
+    txn_id TEXT PRIMARY KEY, result INTEGER NOT NULL, comment TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+INSERT INTO payments (id, txn_id, state, account, amount, pay_type, txn_date,
+    result, result_comment, dah_document_id, created_at, updated_at)
+VALUES (7, '555', 'done', '160128', '10.45', 1, '2005-08-15T12:01:33', 0, 'OK',
+    'doc', '2026-12-01T10:00:00+00:00', '2026-12-01T10:00:01+00:00');
+INSERT INTO checks VALUES ('777', 5, 'old answer', '2026-12-01T10:00:00+00:00');
+"""
+
+
+def test_database_of_the_old_layout_is_upgraded_without_losing_rows(path):
+    import sqlite3
+
+    path.parent.mkdir(parents=True)
+    with sqlite3.connect(path) as connection:
+        connection.executescript(OLD_LAYOUT)
+    connection.close()
+
+    journal = Journal(path)
+    test = Journal(path, test=True)
+
+    old = journal.get("555")
+    assert (old.prv_txn, old.state, old.amount) == ("7", State.DONE, Decimal("10.45"))
+    assert old.dah_document_id == "doc"
+    assert journal.get_check("777") == (5, "old answer")
+    assert test.get("555") is None
+    assert test.get_check("777") is None
+    # New rows go on after the old numbers, and txn_id is unique per area.
+    # Нові записи продовжують старі номери, а txn_id унікальний у кожній області.
+    assert int(journal.register(PAY).prv_txn) > 7
+    assert test.register(PAY).state is State.NEW
+    assert Journal(path).get("555") == old

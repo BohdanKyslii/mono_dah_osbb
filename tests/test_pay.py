@@ -142,6 +142,9 @@ def test_success_creates_one_document(gateway, dah):
     payment = gateway.journal.get("1234567")
     assert payment.state is State.DONE
     assert payment.dah_document_id == "doc"
+    # ``pay`` does not leave an answer to ``check`` behind.
+    # ``pay`` не лишає після себе відповіді на ``check``.
+    assert gateway.journal.get_check("1234567") is None
 
 
 @pytest.mark.parametrize(
@@ -206,12 +209,18 @@ def test_when_dah_certainly_created_nothing_the_payment_is_queued(gateway, fake)
     assert gateway.journal.get("1234567").state is State.QUEUED
     # One attempt only: the payment is not pushed to DAH later by itself.
     # Лише одна спроба: платіж потім сам у ДАХ не надсилається.
-    assert len(fake.calls) <= 1
+    assert len(fake.calls) == 1
 
 
-def test_refusal_of_dah_is_final(gateway):
+@pytest.mark.parametrize(
+    "fake",
+    [
+        status(400, "open_api_flow_item_id_invalid"),
+        status(406, "argument_type_mismatch"),
+    ],
+)
+def test_refusal_of_dah_is_final(gateway, fake):
     fill(gateway)
-    fake = status(400, "open_api_flow_item_id_invalid")
     use(gateway, fake)
 
     first = pay()
