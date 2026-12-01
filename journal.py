@@ -275,6 +275,18 @@ class Journal:
             ).fetchone()
         return None if row is None else _payment(row)
 
+    def queued(self) -> list[Payment]:
+        """Return the accepted payments that DAH does not have, oldest first.
+
+        Повертає прийняті платежі, яких немає в ДАХ, від найстаріших.
+        """
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM payments WHERE test = ? AND state = ? ORDER BY id",
+                (self._test, State.QUEUED),
+            ).fetchall()
+        return [_payment(row) for row in rows]
+
     def register(self, request: "PaymentRequest") -> Payment:
         """Add a ``pay`` request as ``new``, or return the one already stored.
 

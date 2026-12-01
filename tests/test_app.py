@@ -7,7 +7,6 @@ from xml.etree import ElementTree
 
 from fastapi.testclient import TestClient
 
-import registry
 import view_payments
 from mob_gateway import app
 
@@ -55,5 +54,4 @@ def test_too_long_txn_id_is_rejected():
 
 def test_unfinished_commands_fail(capsys):
     assert view_payments.main() == 1
-    assert registry.main() == 1
     assert capsys.readouterr().err

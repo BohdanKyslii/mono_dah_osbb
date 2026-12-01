@@ -17,6 +17,13 @@ os.environ.update(
         "DAH_API_URL": "http://dah.invalid",
         "DAH_API_TOKEN": "",
         "FLOW_ITEMS": "{}",
+        "SMTP_HOST": "",
+        "SMTP_PORT": "587",
+        "SMTP_USER": "",
+        "SMTP_PASSWORD": "",
+        "REGISTRY_FROM": "",
+        "REGISTRY_TO": "",
+        "REGISTRY_EDRPOU": "",
         "MONOBANK_IPS": "3.123.182.27,63.180.143.70",
         "TRUSTED_PROXIES": "127.0.0.1,::1",
         "DB_PATH": str(

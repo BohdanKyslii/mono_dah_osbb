@@ -18,6 +18,13 @@ FAKE = {
     "DB_PATH": "fake.sqlite3",
     "MONOBANK_IPS": "8.8.8.8",
     "TRUSTED_PROXIES": "8.8.4.4",
+    "SMTP_HOST": "smtp.example.com",
+    "SMTP_PORT": "2525",
+    "SMTP_USER": "fake-user",
+    "SMTP_PASSWORD": "fake-password",
+    "REGISTRY_FROM": "from@example.com",
+    "REGISTRY_TO": "to@example.com",
+    "REGISTRY_EDRPOU": "1",
 }
 
 
@@ -29,6 +36,13 @@ def test_settings_are_isolated():
     assert settings.flow_items == {}
     assert settings.monobank_ips == "3.123.182.27,63.180.143.70"
     assert settings.trusted_proxies == "127.0.0.1,::1"
+    # No real mailbox can be reached from a test.
+    # З тесту не можна дістатися справжньої скриньки.
+    assert settings.smtp_host == ""
+    assert settings.smtp_user == ""
+    assert settings.smtp_password.get_secret_value() == ""
+    assert settings.registry_from == settings.registry_to == ""
+    assert settings.registry_edrpou == ""
     assert Path(settings.db_path).is_absolute()
 
 

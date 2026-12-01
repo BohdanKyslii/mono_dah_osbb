@@ -41,6 +41,12 @@ Copy-Item .env.example .env
 .venv\Scripts\python cancel.py <txn_id> --yes
 ```
 
+Файл платежів для бухгалтера (платежі, яких не прийняв ДАХ), надсилається поштою:
+
+```powershell
+.venv\Scripts\python registry.py
+```
+
 ## Перевірки
 
 ```powershell

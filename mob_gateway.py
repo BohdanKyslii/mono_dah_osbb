@@ -94,6 +94,17 @@ class Settings(BaseSettings):
     # Peers whose ``CF-Connecting-IP`` is trusted: ``cloudflared`` on this host.
     # Вузли, чий ``CF-Connecting-IP`` приймається: ``cloudflared`` на цьому хості.
     trusted_proxies: str = "127.0.0.1,::1"
+    # Mail with the file of payments for the accountant (see ``registry.py``).
+    # Пошта з файлом платежів для бухгалтера (див. ``registry.py``).
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: SecretStr = SecretStr("")
+    registry_from: str = ""
+    registry_to: str = ""
+    # Code of the organisation, the first part of the file name.
+    # Код організації, перша частина назви файла.
+    registry_edrpou: str = ""
 
 
 def _addresses(value: str) -> set[str]:
