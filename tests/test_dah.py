@@ -310,3 +310,56 @@ def test_deletion_builds_the_address_only_from_a_uuid(bad):
 
     with pytest.raises(DahRejectedError):
         client(handler).delete_money_document(bad)
+
+
+def test_tenants_keep_only_phones_and_premises_ids():
+    body = [
+        {
+            "phone": "380501234567",
+            "apartments": [
+                {
+                    "apartmentId": "a1",
+                    "tenantType": "Користувач",
+                    "apartmentFullName": "Під'їзд 2, Квартира 128",
+                },
+                {"apartmentId": "a2"},
+                {"tenantType": "no id"},
+            ],
+        },
+        {"phone": "380671112233", "apartments": []},
+        {"phone": "380991112233"},
+    ]
+
+    found = answering(200, json=body).tenants()
+
+    assert [(t.phone, t.apartment_ids) for t in found] == [
+        ("380501234567", ("a1", "a2")),
+        ("380671112233", ()),
+        ("380991112233", ()),
+    ]
+
+
+def test_tenants_use_the_phone_book_address():
+    paths = []
+
+    def handler(request):
+        paths.append(request.url.path)
+        return httpx.Response(200, json=[])
+
+    assert client(handler).tenants() == []
+    assert paths == ["/v1/phone/all"]
+
+
+@pytest.mark.parametrize(
+    "dah",
+    [
+        answering(500),
+        answering(403, json={"message": "access_denied"}),
+        answering(200, text="not json"),
+        answering(200, json={"phone": "1"}),
+        raising(httpx.ReadTimeout),
+    ],
+)
+def test_broken_phone_book_answer(dah):
+    with pytest.raises(DahUnavailableError):
+        dah.tenants()

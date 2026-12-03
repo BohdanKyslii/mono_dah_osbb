@@ -91,6 +91,17 @@ class Apartment:
 
 
 @dataclass(frozen=True)
+class Tenant:
+    """A phone of a resident and the premises it belongs to; no name.
+
+    Телефон мешканця та приміщення, до яких він належить; без імені.
+    """
+
+    phone: str
+    apartment_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class FlowItem:
     """Cash flow item.
 
@@ -269,9 +280,13 @@ class DahClient:
             raise DahAccessError(_error_code(response))
         raise DahUnknownResultError(_error_code(response))
 
-    def _dictionary(self, name: str) -> list[dict[str, Any]]:
+    def _list(self, path: str, need_id: bool) -> list[dict[str, Any]]:
+        """Read a list; any failure means "nothing changed, ask again later".
+
+        Читає список; будь-яка невдача означає «нічого не змінено, спитайте пізніше».
+        """
         try:
-            response = self._send("GET", f"/v1/dictionary/{name}")
+            response = self._send("GET", path)
         except DahUnknownResultError as error:
             raise DahUnavailableError(str(error)) from None
         if response.status_code in (401, 403):
@@ -283,10 +298,30 @@ class DahClient:
         except ValueError:
             items = None
         if not isinstance(items, list) or not all(
-            isinstance(item, dict) and item.get("id") for item in items
+            isinstance(item, dict) and (item.get("id") or not need_id) for item in items
         ):
-            raise DahUnavailableError(f"unexpected answer for {name}")
+            raise DahUnavailableError(f"unexpected answer for {path}")
         return items
+
+    def _dictionary(self, name: str) -> list[dict[str, Any]]:
+        return self._list(f"/v1/dictionary/{name}", need_id=True)
+
+    def tenants(self) -> list["Tenant"]:
+        """Return phones of residents with their premises; names are not offered.
+
+        Повертає телефони мешканців із їхніми приміщеннями; імен API не віддає.
+        """
+        return [
+            Tenant(
+                phone=_text(item, "phone"),
+                apartment_ids=tuple(
+                    str(apartment["apartmentId"])
+                    for apartment in item.get("apartments") or []
+                    if isinstance(apartment, dict) and apartment.get("apartmentId")
+                ),
+            )
+            for item in self._list("/v1/phone/all", need_id=False)
+        ]
 
     def apartments(self) -> list[Apartment]:
         """Return all premises.

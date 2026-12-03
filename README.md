@@ -41,7 +41,7 @@ Copy-Item .env.example .env
 .venv\Scripts\python cancel.py <txn_id> --yes
 ```
 
-Файл платежів для бухгалтера (платежі, яких не прийняв ДАХ), надсилається поштою:
+Щоденний лист бухгалтеру (реєстр Excel усіх платежів і файл для тих, яких немає в ДАХ):
 
 ```powershell
 .venv\Scripts\python registry.py
@@ -66,7 +66,7 @@ dictionaries.py    копія довідників ДАХ у базі
 services.py        п'ять послуг і їхній зв'язок зі статтями ДАХ
 cancel.py          видалення документа ДАХ одного платежу (лише за командою людини)
 view_payments.py   перегляд платежів (ще не реалізовано)
-registry.py        реєстр платежів (ще не реалізовано)
+registry.py        щоденний лист бухгалтеру: реєстр Excel і файл dBase
 deploy/            systemd, nginx, install.sh (на сервері ще не перевірялися)
 scripts/           резервна копія та зовнішня перевірка
 docs/              рішення, питання, протокол monobank

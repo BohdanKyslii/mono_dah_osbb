@@ -1,22 +1,26 @@
-"""Tests of the file of payments for the accountant; no real mail.
+"""Tests of the letter for the accountant; no real mail, no real DAH.
 
-Тести файла платежів для бухгалтера; без справжньої пошти.
+Тести листа бухгалтеру; без справжньої пошти й справжнього ДАХ.
 """
 
+import io
 import smtplib
+import sqlite3
 import struct
 from datetime import date, datetime
 from decimal import Decimal
 from email.message import EmailMessage
 
+import httpx
 import pytest
+from openpyxl import load_workbook
 from pydantic import SecretStr
 
 import registry
-from dah import Apartment, FlowItem
-from journal import Document, Journal
+from dah import Apartment, DahClient, FlowItem
+from journal import Document, Journal, State
 from mob_gateway import Settings, parse_request
-from registry import Exports, Line, dbf_bytes
+from registry import Batch, Batches, Line, Row, dbf_bytes, xlsx_bytes
 
 DOCUMENT = Document("1", "2026-12-01T12:00", "c", "a1", "flow")
 SAMPLE_FIELDS = [
@@ -128,33 +132,119 @@ def test_too_big_a_sum_is_refused_instead_of_cut():
         dbf_bytes([line(amount="12345678901.00")], date(2026, 12, 1))
 
 
-def test_the_file_name():
-    export = Exports.__new__(Exports)  # only the name is needed
-    del export
-    from registry import Export
+def test_the_file_names():
+    batch = Batch(7, date(2026, 12, 1), ("1",))
 
-    name = Export(7, date(2026, 12, 1), ("1",), sent=False).file_name("46613142")
-
-    assert name == "46613142_20261201_7.dbf"
+    assert batch.file_name("46613142", "dbf") == "46613142_20261201_7.dbf"
+    assert batch.file_name("46613142", "xlsx") == "46613142_20261201_7.xlsx"
 
 
-# --- sending ---------------------------------------------------------------
+# --- Excel ------------------------------------------------------------------
+
+
+def row(state=State.DONE, amount="10.45", phones="", document="doc"):
+    return Row(
+        paid_at=datetime(2026, 11, 30, 15, 22, 47),
+        txn_id="7261201223710",
+        account="160128",
+        flat="128",
+        service="Відшкодування витрат на пальне",
+        amount=Decimal(amount),
+        state=state,
+        dah_document=document,
+        phones=phones,
+    )
+
+
+def sheets(data):
+    book = load_workbook(io.BytesIO(data))
+    return {name: list(book[name].values) for name in book.sheetnames}
+
+
+def test_registry_sheet_has_the_agreed_columns_and_values():
+    data = sheets(xlsx_bytes([row(phones="380501234567")]))
+
+    header, first = data["Платежі"]
+    assert header == (
+        "Дата",
+        "Час",
+        "Номер операції",
+        "Особовий рахунок",
+        "Квартира",
+        "Послуга",
+        "Сума, грн",
+        "Статус",
+        "Документ ДАХ",
+        "Телефон",
+    )
+    assert first == (
+        "30.11.2026",
+        "15:22:47",
+        "7261201223710",
+        "160128",
+        "128",
+        "Відшкодування витрат на пальне",
+        10.45,
+        "Передано в ДАХ автоматично",
+        "doc",
+        "380501234567",
+    )
+
+
+def test_every_state_has_its_own_text():
+    rows = [row(state) for state in registry.STATUS_TEXT]
+
+    statuses = [values[7] for values in sheets(xlsx_bytes(rows))["Платежі"][1:]]
+
+    assert statuses == list(registry.STATUS_TEXT.values())
+    assert len(set(statuses)) == 4
+
+
+def test_summary_counts_and_adds_by_status():
+    rows = [
+        row(State.DONE, "10.45"),
+        row(State.DONE, "5"),
+        row(State.QUEUED, "7.10"),
+        row(State.UNKNOWN, "1"),
+    ]
+
+    summary = {
+        values[0]: values[1:] for values in sheets(xlsx_bytes(rows))["Підсумок"][1:]
+    }
+
+    assert summary["Передано в ДАХ автоматично"] == (2, 15.45)
+    assert summary["НЕ в ДАХ: завантажте файл"] == (1, 7.10)
+    assert summary["Невідомо, чи є в ДАХ: перевірте вручну"] == (1, 1)
+    assert summary["Видалено з ДАХ"] == (0, 0)
+
+
+def test_account_and_number_stay_text_in_excel():
+    book = load_workbook(io.BytesIO(xlsx_bytes([row()])))
+    sheet = book["Платежі"]
+
+    assert sheet["C2"].data_type == "s"
+    assert sheet["D2"].data_type == "s"
+    assert sheet["G2"].data_type == "n"
+    assert sheet["G2"].number_format == "0.00"
+
+
+# --- sending ----------------------------------------------------------------
 
 
 class FakeMail:
-    """A mail server that remembers the messages and can fail.
+    """A mail server that remembers the letters and can fail.
 
     Поштовий сервер, що запам'ятовує листи й може відмовляти.
     """
 
     def __init__(self, fail=False):
-        """Remember letters. / Запам'ятовує листи."""
+        """Remember letters, fail on demand. / Запам'ятовує листи."""
         self.messages: list[EmailMessage] = []
         self.logins: list[tuple[str, str]] = []
         self.fail = fail
 
     def __call__(self, config):
-        """Connect: always to this server. / З'єднання: завжди з цим сервером."""
+        """Connect to this server. / З'єднується з цим сервером."""
         return self
 
     def __enter__(self):
@@ -186,30 +276,49 @@ def config(**changes):
     return Settings(**(values | changes))
 
 
-def make_queued(gateway, txn_id, account="160128", amount="10.45", pay_type=4):
-    request = parse_request(
+def request(txn_id, account="160128", amount="10.45"):
+    return parse_request(
         {
             "command": "pay",
             "txn_id": txn_id,
             "txn_date": "20261130152247",
             "account": account,
             "sum": amount,
-            "pay_type": str(pay_type),
+            "pay_type": "4",
         }
     )
-    gateway.journal.register(request)
-    gateway.journal.start_sending(txn_id, DOCUMENT)
-    gateway.journal.mark_queued(txn_id)
 
 
-def go(gateway, mail, today=date(2026, 12, 1), **changes):
+def make(gateway, txn_id, finish="queued", account="160128", amount="10.45"):
+    journal = gateway.journal
+    journal.register(request(txn_id, account, amount))
+    if finish == "new":
+        return
+    journal.start_sending(txn_id, DOCUMENT)
+    if finish == "queued":
+        journal.mark_queued(txn_id)
+    elif finish in ("done", "cancelled"):
+        journal.mark_done(txn_id, "doc-" + txn_id)
+        if finish == "cancelled":
+            journal.mark_cancelled(txn_id)
+    elif finish == "unknown":
+        journal.mark_unknown(txn_id)
+    elif finish == "failed":
+        journal.mark_failed(txn_id, 2, "no")
+
+
+def go(gateway, mail, today=date(2026, 12, 1), phones=lambda: None, **changes):
+    path = gateway.journal._path
     return registry.run(
         gateway.journal,
         gateway.dictionaries,
-        Exports(gateway.journal._path),
+        gateway.services,
+        Batches(path, "export"),
+        Batches(path, "report"),
         config(**changes),
         today,
         connect=mail,
+        phones=phones,
     )
 
 
@@ -226,143 +335,280 @@ def filled(gateway):
     return gateway
 
 
-def attachment(message):
-    [part] = list(message.iter_attachments())
-    return part.get_filename(), part.get_content()
+def attachments(message):
+    return {
+        part.get_filename(): part.get_content() for part in message.iter_attachments()
+    }
 
 
-def test_a_queued_payment_is_sent_in_a_file(filled):
-    make_queued(filled, "1")
+def dbf_rows(message):
+    [content] = [c for n, c in attachments(message).items() if n.endswith(".dbf")]
+    return parse(content)["rows"]
+
+
+def xlsx_rows(message):
+    [content] = [c for n, c in attachments(message).items() if n.endswith(".xlsx")]
+    return sheets(content)["Платежі"][1:]
+
+
+def test_a_queued_payment_goes_into_the_registry_and_the_file(filled):
+    make(filled, "1")
     mail = FakeMail()
 
     names = go(filled, mail)
 
-    assert names == ["46613142_20261201_1.dbf"]
+    assert sorted(names) == ["46613142_20261201_1.dbf", "46613142_20261201_1.xlsx"]
     [message] = mail.messages
     assert message["From"] == "from@invalid"
     assert message["To"] == "to@invalid"
-    name, content = attachment(message)
-    assert name == "46613142_20261201_1.dbf"
-    [row] = parse(content)["rows"]
-    assert (row["PAYERIDENT"], row["SUM"], row["SERVICECOD"]) == (
+    assert "01.12.2026" in message["Subject"]
+    [only] = dbf_rows(message)
+    assert (only["PAYERIDENT"], only["SUM"], only["SERVICECOD"]) == (
         "160128",
         "10.45",
         "4",
     )
-    assert row["FLAT"] == "128"
-    assert "Платежів: 1" in message.get_body().get_content()
+    assert only["FLAT"] == "128"
+    [registry_row] = xlsx_rows(message)
+    assert registry_row[7] == "НЕ в ДАХ: завантажте файл"
+    assert "Файл .dbf містить 1" in message.get_body().get_content()
 
 
-def test_only_queued_payments_of_the_real_area_go_into_the_file(filled):
-    make_queued(filled, "1")
-    for txn_id, finish in (("2", "done"), ("3", "failed"), ("4", "unknown")):
-        request = parse_request(
-            {
-                "command": "pay",
-                "txn_id": txn_id,
-                "txn_date": "20261130152247",
-                "account": "160128",
-                "sum": "5",
-                "pay_type": "1",
-            }
-        )
-        filled.journal.register(request)
-        filled.journal.start_sending(txn_id, DOCUMENT)
-        if finish == "done":
-            filled.journal.mark_done(txn_id, "doc")
-        elif finish == "failed":
-            filled.journal.mark_failed(txn_id, 2, "no")
-        else:
-            filled.journal.mark_unknown(txn_id)
-    test = Journal(filled.journal._path, test=True)
-    test.register(
-        parse_request(
-            {
-                "command": "pay",
-                "txn_id": "5",
-                "txn_date": "20261130152247",
-                "account": "160128",
-                "sum": "9",
-                "pay_type": "1",
-            }
-        )
-    )
+def test_automatic_payments_are_in_the_registry_only(filled):
+    make(filled, "1", "done")
+    mail = FakeMail()
+
+    names = go(filled, mail)
+
+    assert names == ["46613142_20261201_1.xlsx"]
+    [message] = mail.messages
+    [registry_row] = xlsx_rows(message)
+    assert registry_row[7] == "Передано в ДАХ автоматично"
+    assert registry_row[8] == "doc-1"
+    assert "Файл .dbf" not in message.get_body().get_content()
+
+
+def test_registry_has_everything_and_the_file_only_what_dah_misses(filled):
+    make(filled, "1", "done")
+    make(filled, "2", "queued", amount="7")
+    make(filled, "3", "unknown", amount="3")
+    make(filled, "4", "cancelled", amount="2")
     mail = FakeMail()
 
     go(filled, mail)
 
     [message] = mail.messages
-    rows = parse(attachment(message)[1])["rows"]
-    assert [row["SUM"] for row in rows] == ["10.45"]
+    states = [values[7] for values in xlsx_rows(message)]
+    assert states == [
+        "Передано в ДАХ автоматично",
+        "НЕ в ДАХ: завантажте файл",
+        "Невідомо, чи є в ДАХ: перевірте вручну",
+        "Видалено з ДАХ",
+    ]
+    assert [r["SUM"] for r in dbf_rows(message)] == ["7.00"]
 
 
-def test_no_payments_no_mail(filled):
+@pytest.mark.parametrize("finish", ["failed", "new"])
+def test_refused_and_unfinished_payments_are_not_reported(filled, finish):
+    make(filled, "1", finish)
     mail = FakeMail()
 
     assert go(filled, mail) == []
     assert mail.messages == []
 
 
-def test_a_payment_goes_into_one_file_only(filled):
-    make_queued(filled, "1")
+def test_test_payments_are_not_reported(filled):
+    test = Journal(filled.journal._path, test=True)
+    test.register(request("9", amount="9"))
+    test.accept_test("9")
+    mail = FakeMail()
+
+    assert go(filled, mail) == []
+
+
+def test_a_payment_stuck_in_sending_is_reported_as_unknown_but_a_fresh_one_is_not(
+    filled,
+):
+    make(filled, "1", "unknown")
+    filled.journal.register(request("2", amount="4"))
+    filled.journal.start_sending("2", DOCUMENT)
+    mail = FakeMail()
+
+    go(filled, mail)
+
+    assert [values[2] for values in xlsx_rows(mail.messages[0])] == ["1"]
+
+    with sqlite3.connect(filled.journal._path) as connection:
+        connection.execute(
+            "UPDATE payments SET created_at = '2026-11-01T00:00:00+00:00'"
+            " WHERE txn_id = '2'"
+        )
+    connection.close()
+    go(filled, mail, today=date(2026, 12, 2))
+
+    [stuck] = xlsx_rows(mail.messages[1])
+    assert stuck[2] == "2"
+    assert stuck[7] == "Невідомо, чи є в ДАХ: перевірте вручну"
+
+
+def test_no_payments_no_letter(filled):
+    mail = FakeMail()
+
+    assert go(filled, mail) == []
+    assert mail.messages == []
+
+
+def test_a_payment_is_reported_once(filled):
+    make(filled, "1")
     mail = FakeMail()
 
     go(filled, mail)
     again = go(filled, mail)
-    make_queued(filled, "2", amount="7")
+    make(filled, "2", "done", amount="7")
     third = go(filled, mail, today=date(2026, 12, 2))
 
     assert again == []
-    assert third == ["46613142_20261202_2.dbf"]
-    assert [row["SUM"] for row in parse(attachment(mail.messages[1])[1])["rows"]] == [
-        "7.00"
-    ]
+    assert third == ["46613142_20261202_2.xlsx"]
+    assert len(mail.messages) == 2
+    assert [v[2] for v in xlsx_rows(mail.messages[1])] == ["2"]
 
 
-def test_a_failed_send_is_repeated_with_the_same_name_and_content(filled):
-    make_queued(filled, "1")
-    broken = FakeMail(fail=True)
+def test_a_failed_letter_is_replaced_by_one_with_old_and_new_payments(filled):
+    make(filled, "1")
     with pytest.raises(smtplib.SMTPException):
-        go(filled, broken)
-    make_queued(filled, "2", amount="7")
+        go(filled, FakeMail(fail=True))
+    make(filled, "2", "done", amount="7")
+    make(filled, "3", "queued", amount="5")
+    mail = FakeMail()
+
+    names = go(filled, mail, today=date(2026, 12, 2))
+
+    assert len(mail.messages) == 1
+    assert sorted(names) == ["46613142_20261202_2.dbf", "46613142_20261202_2.xlsx"]
+    [message] = mail.messages
+    assert [r["SUM"] for r in dbf_rows(message)] == ["10.45", "5.00"]
+    assert [v[6] for v in xlsx_rows(message)] == [10.45, 7, 5]
+    assert go(filled, FakeMail(), today=date(2026, 12, 3)) == []
+
+
+def test_a_failed_letter_alone_is_sent_again_unchanged(filled):
+    make(filled, "1")
+    with pytest.raises(smtplib.SMTPException):
+        go(filled, FakeMail(fail=True))
     mail = FakeMail()
 
     names = go(filled, mail, today=date(2026, 12, 5))
 
-    assert names == ["46613142_20261201_1.dbf", "46613142_20261205_2.dbf"]
-    first = parse(attachment(mail.messages[0])[1])["rows"]
-    assert [row["SUM"] for row in first] == ["10.45"]
-    assert [row["SUM"] for row in parse(attachment(mail.messages[1])[1])["rows"]] == [
-        "7.00"
-    ]
-    assert go(filled, FakeMail(), today=date(2026, 12, 6)) == []
+    assert sorted(names) == ["46613142_20261201_1.dbf", "46613142_20261201_1.xlsx"]
+    assert len(mail.messages) == 1
+
+
+def test_phones_come_from_dah_for_the_premises_of_the_payment(filled):
+    make(filled, "1", "done")
+    make(filled, "2", "done", account="160277")
+    mail = FakeMail()
+
+    go(filled, mail, phones=lambda: {"a128": ["380501234567", "380671112233"]})
+
+    rows = xlsx_rows(mail.messages[0])
+    assert rows[0][9] == "380501234567, 380671112233"
+    assert rows[1][9] in (None, "")
+    assert "недоступні" not in mail.messages[0].get_body().get_content()
+
+
+def test_unavailable_phones_do_not_stop_the_letter(filled):
+    make(filled, "1", "done")
+    mail = FakeMail()
+
+    go(filled, mail, phones=lambda: None)
+
+    [message] = mail.messages
+    assert xlsx_rows(message)[0][9] in (None, "")
+    assert "Телефони з ДАХ зараз недоступні" in message.get_body().get_content()
+
+
+def test_phones_are_not_asked_when_there_is_nothing_to_report(filled):
+    def forbidden():
+        raise AssertionError("DAH must not be asked")
+
+    assert go(filled, FakeMail(), phones=forbidden) == []
 
 
 def test_login_is_used_only_when_a_user_is_set(filled):
-    make_queued(filled, "1")
+    make(filled, "1")
     mail = FakeMail()
 
     go(filled, mail, smtp_user="user", smtp_password=SecretStr("secret"))
+    go(filled, mail)
 
     assert mail.logins == [("user", "secret")]
 
 
-def test_without_a_user_there_is_no_login(filled):
-    make_queued(filled, "1")
-    mail = FakeMail()
-
-    go(filled, mail)
-
-    assert mail.logins == []
-
-
 def test_flat_is_taken_from_the_account_when_the_apartment_is_unknown(gateway):
-    make_queued(gateway, "1", account="160045")
+    make(gateway, "1", account="160045")
     mail = FakeMail()
 
     go(gateway, mail)
 
-    assert parse(attachment(mail.messages[0])[1])["rows"][0]["FLAT"] == "45"
+    assert dbf_rows(mail.messages[0])[0]["FLAT"] == "45"
+    assert xlsx_rows(mail.messages[0])[0][4] == "45"
+
+
+def test_the_service_name_is_in_the_registry(filled):
+    make(filled, "1", "done")
+    mail = FakeMail()
+
+    go(filled, mail)
+
+    assert xlsx_rows(mail.messages[0])[0][5] == "Відшкодування витрат на пальне"
+
+
+# --- phones from DAH, settings, command -------------------------------------
+
+
+def dah_with(handler):
+    return DahClient(
+        "https://dah.invalid",
+        SecretStr("fake"),
+        transport=httpx.MockTransport(handler),
+    )
+
+
+def test_phones_are_grouped_by_premises_without_duplicates(monkeypatch):
+    def handler(request):
+        assert request.url.path == "/v1/phone/all"
+        return httpx.Response(
+            200,
+            json=[
+                {"phone": "380671112233", "apartments": [{"apartmentId": "a1"}]},
+                {
+                    "phone": "380501234567",
+                    "apartments": [{"apartmentId": "a1"}, {"apartmentId": "a2"}],
+                },
+                {"phone": "380501234567", "apartments": [{"apartmentId": "a1"}]},
+            ],
+        )
+
+    monkeypatch.setattr(registry, "DahClient", lambda url, token: dah_with(handler))
+
+    assert registry.fetch_phones(config()) == {
+        "a1": ["380501234567", "380671112233"],
+        "a2": ["380501234567"],
+    }
+
+
+@pytest.mark.parametrize(
+    "handler",
+    [
+        lambda request: httpx.Response(500),
+        lambda request: httpx.Response(403, json={"message": "access_denied"}),
+        lambda request: httpx.Response(200, text="not json"),
+    ],
+)
+def test_phones_are_none_when_dah_does_not_answer(monkeypatch, handler):
+    monkeypatch.setattr(registry, "DahClient", lambda url, token: dah_with(handler))
+
+    assert registry.fetch_phones(config()) is None
 
 
 def test_missing_settings_are_named():
@@ -384,22 +630,20 @@ def test_command_without_settings_fails_and_names_them(capsys):
     assert "SMTP_PASSWORD" not in error
 
 
+def test_command_says_so_when_there_is_nothing_to_send(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(registry, "settings", config(db_path=str(tmp_path / "d.db")))
+
+    assert registry.main() == 0
+
+    assert "лист не надсилався" in capsys.readouterr().out
+
+
 def test_command_reports_a_mail_failure_without_details(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(registry, "settings", config(smtp_host="mail.invalid"))
-    monkeypatch.setattr(registry.settings, "db_path", str(tmp_path / "db.sqlite3"))
-    journal = Journal(tmp_path / "db.sqlite3")
-    journal.register(
-        parse_request(
-            {
-                "command": "pay",
-                "txn_id": "1",
-                "txn_date": "20261130152247",
-                "account": "160128",
-                "sum": "1",
-                "pay_type": "4",
-            }
-        )
-    )
+    database = tmp_path / "db.sqlite3"
+    monkeypatch.setattr(registry, "settings", config(db_path=str(database)))
+    monkeypatch.setattr(registry, "fetch_phones", lambda settings: None)
+    journal = Journal(database)
+    journal.register(request("1", amount="1"))
     journal.start_sending("1", DOCUMENT)
     journal.mark_queued("1")
 
@@ -407,7 +651,6 @@ def test_command_reports_a_mail_failure_without_details(tmp_path, monkeypatch, c
         raise OSError("secret host details")
 
     monkeypatch.setattr(registry, "smtp_connection", broken)
-    monkeypatch.setattr(registry.run, "__defaults__", (broken,))
 
     assert registry.main() == 1
 
