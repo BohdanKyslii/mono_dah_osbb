@@ -1,8 +1,10 @@
 #!/bin/sh
 # Check from OUTSIDE the server, from an address that is not monobank: /health
-# answers over HTTPS, both monobank points are closed (403), the old /payment is gone.
+# answers over HTTPS, both monobank points are closed (403), the old /payment is not
+# open (403 from Cloudflare, or 404 from the gateway).
 # Перевірка ЗЗОВНІ, з адреси, що не належить monobank: /health відповідає по HTTPS,
-# обидві точки monobank закриті (403), старого /payment немає.
+# обидві точки monobank закриті (403), старий /payment не відкритий (403 від
+# Cloudflare або 404 від шлюзу).
 # Usage / Запуск: check_external.sh https://pay.m16.kyiv.ua
 set -eu
 
@@ -19,5 +21,6 @@ old=$(code "$BASE/payment")
 echo "/health: $health (очікується 200)"
 echo "/monobank/: $real (очікується 403)"
 echo "/monobank/test/: $test (очікується 403)"
-echo "/payment: $old (очікується 404)"
-[ "$health" = 200 ] && [ "$real" = 403 ] && [ "$test" = 403 ] && [ "$old" = 404 ]
+echo "/payment: $old (очікується 403 або 404)"
+[ "$health" = 200 ] && [ "$real" = 403 ] && [ "$test" = 403 ] &&
+    { [ "$old" = 403 ] || [ "$old" = 404 ]; }

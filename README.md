@@ -97,7 +97,7 @@ docs/              рішення, питання, протокол monobank
 7. `sudo systemctl enable --now mob-gateway-backup.timer mob-gateway-registry.timer`:
    копія щодня о 04:10 (після копій інших проєктів о 03:30 і 03:50), лист бухгалтеру щодня о 10:00 (за Києвом).
 8. З іншого комп'ютера: `sh scripts/check_external.sh https://pay.m16.kyiv.ua`
-   (очікується 200 для `/health`, 403 для обох точок, 404 для `/payment`).
+   (очікується 200 для `/health`, 403 для обох точок, 403 або 404 для `/payment`).
 
 ## Правила роботи з агентом
 

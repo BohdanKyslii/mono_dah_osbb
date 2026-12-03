@@ -132,7 +132,7 @@ def test_external_check_expects_the_new_addresses():
     for text in ("/health", "/monobank/", "/monobank/test/", "/payment"):
         assert f'"$BASE{text}"' in script
     assert '[ "$health" = 200 ]' in script
-    assert '[ "$old" = 404 ]' in script
+    assert '[ "$old" = 403 ] || [ "$old" = 404 ]' in script
 
 
 # --- the backup script itself -------------------------------------------------
