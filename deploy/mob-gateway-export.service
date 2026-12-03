@@ -1,0 +1,17 @@
+[Unit]
+Description=mob_gateway: payments file for the site
+
+[Service]
+Type=oneshot
+User=mobgateway
+WorkingDirectory=/opt/mob_gateway
+ExecStart=/opt/mob_gateway/.venv/bin/python site_export.py
+TimeoutStartSec=60
+# The file is readable by the group only: the site container reads it as root.
+# Файл читає лише група: контейнер сайту читає його від root.
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/mob_gateway/data /opt/mob_gateway/export

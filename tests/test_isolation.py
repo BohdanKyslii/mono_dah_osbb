@@ -25,6 +25,7 @@ FAKE = {
     "REGISTRY_FROM": "from@example.com",
     "REGISTRY_TO": "to@example.com",
     "REGISTRY_EDRPOU": "1",
+    "SITE_EXPORT_PATH": "/etc/fake.json",
 }
 
 
@@ -43,6 +44,7 @@ def test_settings_are_isolated():
     assert settings.smtp_password.get_secret_value() == ""
     assert settings.registry_from == settings.registry_to == ""
     assert settings.registry_edrpou == ""
+    assert settings.site_export_path == "export/payments.json"
     assert Path(settings.db_path).is_absolute()
 
 

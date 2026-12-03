@@ -21,7 +21,9 @@ id "$APP_USER" >/dev/null 2>&1 ||
 
 install -d -m 755 "$APP_DIR"
 install -d -m 750 -o "$APP_USER" -g "$APP_USER" "$APP_DIR/data"
-install -m 644 mob_gateway.py journal.py dah.py dictionaries.py services.py cancel.py view_payments.py registry.py requirements.txt "$APP_DIR/"
+# The file for the site / Файл для сайту
+install -d -m 750 -o "$APP_USER" -g "$APP_USER" "$APP_DIR/export"
+install -m 644 mob_gateway.py journal.py dah.py dictionaries.py services.py cancel.py site_export.py view_payments.py registry.py requirements.txt "$APP_DIR/"
 # Backup of the payment journal / Резервна копія журналу платежів
 install -d -m 755 "$APP_DIR/scripts"
 install -m 755 scripts/backup.sh "$APP_DIR/scripts/"
@@ -31,7 +33,7 @@ python3 -m venv "$APP_DIR/.venv"
 
 install -m 644 deploy/mob-gateway.service deploy/mob-gateway-registry.service \
     deploy/mob-gateway-registry.timer deploy/mob-gateway-backup.service \
-    deploy/mob-gateway-backup.timer /etc/systemd/system/
+    deploy/mob-gateway-backup.timer deploy/mob-gateway-export.service \n    deploy/mob-gateway-export.timer /etc/systemd/system/
 # The place of the copies is set by a person; an existing file is never replaced.
 # Місце копій задає людина; наявний файл ніколи не замінюється.
 if [ ! -f "$BACKUP_CONFIG" ]; then
@@ -52,4 +54,5 @@ echo "3. systemctl enable --now mob-gateway"
 echo "4. Додайте правило з deploy/cloudflared-ingress.example.yml у /etc/cloudflared/config.yml"
 echo "   і перезапустіть cloudflared; у Cloudflare дозвольте лише IP monobank (див. README)."
 echo "5. systemctl enable --now mob-gateway-backup.timer mob-gateway-registry.timer"
+echo "   mob-gateway-export.timer (файл для сайту) вмикайте, коли сайт готовий його читати."
 echo "6. З іншого комп'ютера: scripts/check_external.sh https://pay.m16.kyiv.ua"

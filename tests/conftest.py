@@ -24,6 +24,7 @@ os.environ.update(
         "REGISTRY_FROM": "",
         "REGISTRY_TO": "",
         "REGISTRY_EDRPOU": "",
+        "SITE_EXPORT_PATH": "export/payments.json",
         "MONOBANK_IPS": "3.123.182.27,63.180.143.70",
         "TRUSTED_PROXIES": "127.0.0.1,::1",
         "DB_PATH": str(

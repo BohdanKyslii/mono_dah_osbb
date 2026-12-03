@@ -105,6 +105,9 @@ class Settings(BaseSettings):
     # Code of the organisation, the first part of the file name.
     # Код організації, перша частина назви файла.
     registry_edrpou: str = ""
+    # The file for the site (see ``site_export.py``).
+    # Файл для сайту (див. ``site_export.py``).
+    site_export_path: str = "export/payments.json"
 
 
 def _addresses(value: str) -> set[str]:
