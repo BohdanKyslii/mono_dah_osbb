@@ -6,11 +6,14 @@ Wants=network-online.target
 [Service]
 User=mobgateway
 WorkingDirectory=/opt/mob_gateway
-# Only nginx may reach the application (see docs/decisions.md, ADR 4).
-# До застосунку звертається лише nginx.
+# Only cloudflared on this host may reach the application (docs/decisions.md, ADR 8).
+# No access log: the query string holds payer data.
+# До застосунку звертається лише cloudflared на цьому хості (ADR 8). Без журналу
+# запитів: у рядку запиту дані платника.
 ExecStart=/opt/mob_gateway/.venv/bin/python -m uvicorn mob_gateway:app --host 127.0.0.1 --port 8010 --no-access-log
 Restart=on-failure
 RestartSec=5
+UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

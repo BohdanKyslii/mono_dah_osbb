@@ -14,7 +14,7 @@ uv venv
 uv pip install --python .venv\Scripts\python.exe -r requirements-dev.txt
 Copy-Item .env.example .env
 .venv\Scripts\pre-commit install
-.venv\Scripts\python -m uvicorn mob_gateway:app --port 8010
+.venv\Scripts\python -m uvicorn mob_gateway:app --port 8010 --no-access-log
 ```
 
 Перевірка: http://127.0.0.1:8010/health
@@ -67,16 +67,37 @@ services.py        п'ять послуг і їхній зв'язок зі ст�
 cancel.py          видалення документа ДАХ одного платежу (лише за командою людини)
 view_payments.py   перегляд платежів (ще не реалізовано)
 registry.py        щоденний лист бухгалтеру: реєстр Excel і файл dBase
-deploy/            systemd, nginx, install.sh (на сервері ще не перевірялися)
-scripts/           резервна копія та зовнішня перевірка
+deploy/            systemd-юніти, правило тунелю, install.sh (на сервері ще не перевірялися)
+scripts/           резервна копія журналу, зовнішня перевірка, перевірки комітів
 docs/              рішення, питання, протокол monobank
 ```
 
 ## Розгортання
 
-`deploy/install.sh` — від root з кореня проєкту. nginx налаштовується вручну:
-замініть домен і сертифікати в `deploy/nginx-mob-gateway.conf`. На Raspberry Pi
-спершу огляньте, які порти й сайти вже зайняті.
+Нічого з цього на сервері ще не запускалося й не перевірялося. Шлюз слухає лише
+`127.0.0.1:8010` без журналу запитів; назовні його виставляє наявний тунель Cloudflare
+(`https://pay.m16.kyiv.ua`), nginx не використовується. На Raspberry Pi порти 8001,
+8002 і 8080 зайняті іншими сайтами; перед початком огляньте їх і наявні сервіси.
+
+1. `sudo sh deploy/install.sh` з кореня проєкту: копіює файли й юніти, створює
+   віртуальне середовище; **нічого не вмикає** і не чіпає інші сервіси.
+2. Створіть `/opt/mob_gateway/.env` за `.env.example` (власник `root`, група
+   `mobgateway`, права `640`): токен ДАХ, пошта, `REGISTRY_EDRPOU`.
+3. Заповніть `/etc/default/mob-gateway-backup`: `BACKUP_MOUNT` (де змонтована
+   флешка) і `BACKUP_DIR` (каталог на ній). Без цього копія не робиться: шлюз ніколи
+   не складе її на SD-картку.
+4. `sudo systemctl enable --now mob-gateway`, потім
+   `curl http://127.0.0.1:8010/health`.
+5. Тунель: додайте правило з `deploy/cloudflared-ingress.example.yml` у
+   `/etc/cloudflared/config.yml` **перед** останнім загальним правилом і перезапустіть
+   `cloudflared`. Запис для `pay.m16.kyiv.ua` у DNS Cloudflare створює тунель.
+6. У Cloudflare (Security → WAF → Custom rules) заблокуйте все для хоста
+   `pay.m16.kyiv.ua`, крім адрес `3.123.182.27` і `63.180.143.70`. Шлюз сам теж
+   приймає лише ці адреси, правило в Cloudflare додатковий рубіж.
+7. `sudo systemctl enable --now mob-gateway-backup.timer mob-gateway-registry.timer`:
+   копія щодня о 03:30, лист бухгалтеру щодня о 10:00 (за Києвом).
+8. З іншого комп'ютера: `sh scripts/check_external.sh https://pay.m16.kyiv.ua`
+   (очікується 200 для `/health`, 403 для обох точок, 404 для `/payment`).
 
 ## Правила роботи з агентом
 

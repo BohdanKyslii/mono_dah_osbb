@@ -1,0 +1,17 @@
+[Unit]
+Description=mob_gateway: copy of the payment journal to the flash drive
+
+[Service]
+Type=oneshot
+# BACKUP_MOUNT and BACKUP_DIR come from /etc/default/mob-gateway-backup. Strict mode
+# refuses to guess: a missing flash drive must not turn into a copy on the SD card.
+# BACKUP_MOUNT і BACKUP_DIR беруться з /etc/default/mob-gateway-backup. Суворий
+# режим не вгадує: відсутня флешка не має стати копією на SD-картці.
+EnvironmentFile=/etc/default/mob-gateway-backup
+Environment=BACKUP_STRICT=1
+ExecStart=/opt/mob_gateway/scripts/backup.sh /opt/mob_gateway/data/payments.sqlite3 ${BACKUP_DIR}
+TimeoutStartSec=300
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full

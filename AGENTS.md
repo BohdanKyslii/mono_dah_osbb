@@ -14,7 +14,7 @@
 - встановити: `uv venv`, потім
   `uv pip install --python .venv/Scripts/python.exe -r requirements-dev.txt`
   (`--python` обов'язковий: без нього активне чуже середовище отримає пакети)
-- запустити: `.venv/Scripts/python -m uvicorn mob_gateway:app --port 8010`
+- запустити: `.venv/Scripts/python -m uvicorn mob_gateway:app --port 8010 --no-access-log`
   (Linux: `.venv/bin/python`)
 - тести: `.venv/Scripts/python -m pytest`
 - лінт і типи: `ruff format .`, `ruff check .`, `mypy` (з `.venv`)

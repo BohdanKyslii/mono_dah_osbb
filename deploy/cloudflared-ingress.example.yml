@@ -1,0 +1,11 @@
+# Example rule for the EXISTING Cloudflare Tunnel on the Raspberry Pi. A person adds
+# it to /etc/cloudflared/config.yml BEFORE the last catch-all rule and restarts
+# cloudflared; the rules of the other sites stay as they are (docs/decisions.md, ADR 8).
+# Приклад правила для НАЯВНОГО тунелю Cloudflare на Raspberry Pi. Людина додає його в
+# /etc/cloudflared/config.yml ПЕРЕД останнім загальним правилом і перезапускає
+# cloudflared; правила інших сайтів не змінюються (ADR 8).
+ingress:
+  - hostname: pay.m16.kyiv.ua
+    service: http://localhost:8010
+  # ... the existing rules ... / ... наявні правила ...
+  # - service: http_status:404   (stays the last / лишається останнім)

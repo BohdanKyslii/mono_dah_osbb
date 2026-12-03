@@ -1,16 +1,20 @@
 #!/bin/sh
-# Install the application and its systemd service. Run as root from the project
-# root. nginx and the registry timer are enabled by a person, by hand: the
-# server runs other sites.
-# Встановлює застосунок і systemd-сервіс. Запускати від root з кореня проєкту.
-# nginx і таймер реєстру людина вмикає вручну: на сервері є інші сайти.
+# Install the application and its systemd units. Run as root from the project root.
+# It enables and starts nothing and touches no other service: the server runs other
+# sites. The service, the timers and the tunnel rule are switched on by a person.
+# Встановлює застосунок і systemd-юніти. Запускати від root з кореня проєкту.
+# Нічого не вмикає й не запускає та не чіпає інші сервіси: на сервері є інші сайти.
+# Сервіс, таймери та правило тунелю вмикає людина.
 set -eu
 
 APP_DIR=/opt/mob_gateway
 APP_USER=mobgateway
+BACKUP_CONFIG=/etc/default/mob-gateway-backup
 
 [ "$(id -u)" -eq 0 ] || { echo "Запустіть від root." >&2; exit 1; }
 [ -f mob_gateway.py ] || { echo "Запустіть з кореня проєкту." >&2; exit 1; }
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' ||
+    { echo "Потрібен Python 3.11 або новіший." >&2; exit 1; }
 
 id "$APP_USER" >/dev/null 2>&1 ||
     useradd --system --home-dir "$APP_DIR" --shell /usr/sbin/nologin "$APP_USER"
@@ -26,10 +30,26 @@ python3 -m venv "$APP_DIR/.venv"
 "$APP_DIR/.venv/bin/pip" install -r "$APP_DIR/requirements.txt"
 
 install -m 644 deploy/mob-gateway.service deploy/mob-gateway-registry.service \
-    deploy/mob-gateway-registry.timer /etc/systemd/system/
+    deploy/mob-gateway-registry.timer deploy/mob-gateway-backup.service \
+    deploy/mob-gateway-backup.timer /etc/systemd/system/
+# The place of the copies is set by a person; an existing file is never replaced.
+# Місце копій задає людина; наявний файл ніколи не замінюється.
+if [ ! -f "$BACKUP_CONFIG" ]; then
+    cat > "$BACKUP_CONFIG" <<'CONFIG'
+# The flash drive for the copies of the payment journal: where it is mounted and
+# the directory on it. / Флешка для копій журналу платежів: де змонтована й каталог.
+#BACKUP_MOUNT=/media/usb
+#BACKUP_DIR=/media/usb/mob_gateway
+CONFIG
+    chmod 644 "$BACKUP_CONFIG"
+fi
 systemctl daemon-reload
 
-echo "Далі вручну: створіть $APP_DIR/.env за .env.example"
-echo "(власник root, група $APP_USER, права 640), потім:"
-echo "  systemctl enable --now mob-gateway"
-echo "  налаштуйте nginx за deploy/nginx-mob-gateway.conf"
+echo "Далі вручну:"
+echo "1. Створіть $APP_DIR/.env за .env.example (власник root, група $APP_USER, права 640)."
+echo "2. Заповніть $BACKUP_CONFIG (диск і каталог копій)."
+echo "3. systemctl enable --now mob-gateway"
+echo "4. Додайте правило з deploy/cloudflared-ingress.example.yml у /etc/cloudflared/config.yml"
+echo "   і перезапустіть cloudflared; у Cloudflare дозвольте лише IP monobank (див. README)."
+echo "5. systemctl enable --now mob-gateway-backup.timer mob-gateway-registry.timer"
+echo "6. З іншого комп'ютера: scripts/check_external.sh https://pay.m16.kyiv.ua"
