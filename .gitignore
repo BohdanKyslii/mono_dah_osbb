@@ -18,6 +18,8 @@ data/
 backups/
 *.sqlite3
 *.csv
+# Bank protocol with the contacts of the bank staff / Протокол банку з контактами працівників
+docs/Monobank_xml.docx
 *.dbf
 *.log
 

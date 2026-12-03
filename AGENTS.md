@@ -2,7 +2,8 @@
 
 Шлюз прийому платежів: monobank → mob_gateway → ДАХ (dah-online.com).
 Межі: [spec.md](spec.md). Рішення: [docs/decisions.md](docs/decisions.md).
-Протокол monobank: `docs/Monobank_xml.docx`. Питання без відповідей:
+Протокол monobank: `docs/Monobank_xml.docx` (лише локально, у Git немає: у ньому
+контакти працівників банку). Питання без відповідей:
 [docs/questions.md](docs/questions.md).
 
 ## Процес
