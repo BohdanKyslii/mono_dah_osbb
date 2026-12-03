@@ -81,7 +81,7 @@ def test_backup_runs_every_day_and_cannot_fall_back_to_the_sd_card():
     service = settings(read("mob-gateway-backup.service"))
     [start] = [line for line in service if line.startswith("ExecStart=")]
 
-    assert "OnCalendar=*-*-* 03:30:00 Europe/Kyiv" in timer
+    assert "OnCalendar=*-*-* 04:10:00 Europe/Kyiv" in timer
     assert "Persistent=true" in timer
     assert "EnvironmentFile=/etc/default/mob-gateway-backup" in service
     assert "Environment=BACKUP_STRICT=1" in service
