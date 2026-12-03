@@ -39,6 +39,13 @@ def test_linux_files_have_lf_line_endings(path):
     assert b"\r" not in path.read_bytes()
 
 
+@pytest.mark.parametrize("path", LINUX_FILES, ids=lambda path: path.name)
+def test_no_literal_backslash_n_in_linux_files(path):
+    # A stray backslash and the letter n once became a file name "n".
+    # Зайві зворотна скісна риска й літера n колись стали назвою файла "n".
+    assert chr(92) + "n" not in path.read_text(encoding="utf-8")
+
+
 def test_the_gateway_listens_only_on_the_local_port_and_logs_no_requests():
     service = settings(read("mob-gateway.service"))
     [start] = [line for line in service if line.startswith("ExecStart=")]

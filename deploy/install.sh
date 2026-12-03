@@ -33,7 +33,8 @@ python3 -m venv "$APP_DIR/.venv"
 
 install -m 644 deploy/mob-gateway.service deploy/mob-gateway-registry.service \
     deploy/mob-gateway-registry.timer deploy/mob-gateway-backup.service \
-    deploy/mob-gateway-backup.timer deploy/mob-gateway-export.service \n    deploy/mob-gateway-export.timer /etc/systemd/system/
+    deploy/mob-gateway-backup.timer deploy/mob-gateway-export.service \
+    deploy/mob-gateway-export.timer /etc/systemd/system/
 # The place of the copies is set by a person; an existing file is never replaced.
 # Місце копій задає людина; наявний файл ніколи не замінюється.
 if [ ! -f "$BACKUP_CONFIG" ]; then
