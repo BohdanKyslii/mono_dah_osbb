@@ -225,7 +225,7 @@ def main() -> int:
     utf8_output()
     # Imported here: the application will import this module itself.
     # Імпорт тут: застосунок сам імпортуватиме цей модуль.
-    from mob_gateway import settings
+    from config import settings
 
     store = Dictionaries(settings.db_path)
     client = DahClient(

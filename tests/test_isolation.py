@@ -8,6 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import config
 import mob_gateway
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -98,4 +99,4 @@ def test_env_file_can_be_switched_off(tmp_path):
 
 
 def test_every_setting_is_isolated():
-    assert set(mob_gateway.Settings.model_fields) == {name.lower() for name in FAKE}
+    assert set(config.Settings.model_fields) == {name.lower() for name in FAKE}

@@ -43,10 +43,10 @@ from typing import Any
 
 from openpyxl import Workbook
 
+from config import Settings, settings
 from dah import DahClient, DahError
 from dictionaries import Dictionaries, utf8_output
 from journal import Journal, Payment, State
-from mob_gateway import Settings, settings
 from services import Services
 
 ENCODING = "cp866"

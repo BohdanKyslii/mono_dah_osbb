@@ -21,9 +21,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from config import settings
 from dictionaries import Dictionaries, utf8_output
 from journal import Journal, Payment, State
-from mob_gateway import settings
 from services import Services
 
 VERSION = 1

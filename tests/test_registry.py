@@ -17,9 +17,10 @@ from openpyxl import load_workbook
 from pydantic import SecretStr
 
 import registry
+from config import Settings
 from dah import Apartment, DahClient, FlowItem
 from journal import Document, Journal, State
-from mob_gateway import Settings, parse_request
+from mob_gateway import parse_request
 from registry import Batch, Batches, Line, Row, dbf_bytes, xlsx_bytes
 
 DOCUMENT = Document("1", "2026-12-01T12:00", "c", "a1", "flow")

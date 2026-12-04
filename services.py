@@ -300,8 +300,8 @@ def main(argv: list[str] | None = None) -> int:
     """
     # Imported here: the application will import this module itself.
     # Імпорт тут: застосунок сам імпортуватиме цей модуль.
+    from config import settings
     from dictionaries import Dictionaries, utf8_output
-    from mob_gateway import settings
 
     utf8_output()
 

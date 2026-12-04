@@ -23,7 +23,7 @@ install -d -m 755 "$APP_DIR"
 install -d -m 750 -o "$APP_USER" -g "$APP_USER" "$APP_DIR/data"
 # The file for the site / Файл для сайту
 install -d -m 750 -o "$APP_USER" -g "$APP_USER" "$APP_DIR/export"
-install -m 644 mob_gateway.py journal.py dah.py dictionaries.py services.py cancel.py site_export.py view_payments.py registry.py requirements.txt "$APP_DIR/"
+install -m 644 mob_gateway.py config.py journal.py dah.py dictionaries.py services.py cancel.py site_export.py view_payments.py registry.py requirements.txt "$APP_DIR/"
 # Backup of the payment journal / Резервна копія журналу платежів
 install -d -m 755 "$APP_DIR/scripts"
 install -m 755 scripts/backup.sh "$APP_DIR/scripts/"
