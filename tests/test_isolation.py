@@ -27,6 +27,7 @@ FAKE = {
     "REGISTRY_TO": "to@example.com",
     "REGISTRY_EDRPOU": "1",
     "SITE_EXPORT_PATH": "/etc/fake.json",
+    "PAYERS_PATH": "/etc/fake-payers.json",
 }
 
 
