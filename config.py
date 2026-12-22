@@ -54,6 +54,11 @@ class Settings(BaseSettings):
     # The file for the site (see ``site_export.py``).
     # Файл для сайту (див. ``site_export.py``).
     site_export_path: str = "export/payments.json"
+    # The file written by the site with names, addresses and debts of the payers
+    # (see ``payers.py``); empty switches the extra fields off.
+    # Файл від сайту з іменами, адресами й боргами платників (див. ``payers.py``);
+    # порожнє значення вимикає додаткові поля.
+    payers_path: str = ""
 
 
 settings = Settings()

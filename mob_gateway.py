@@ -15,7 +15,7 @@ sent again and monobank gets code 90. ``/monobank/test/`` never reaches DAH.
 import logging
 import re
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -35,6 +35,7 @@ from dah import (
 )
 from dictionaries import Dictionaries
 from journal import Document, Journal, JournalError, Payment, State
+from payers import Payer, Payers
 from services import Resolved, ServiceError, Services
 
 logger = logging.getLogger("mob_gateway")
@@ -172,14 +173,61 @@ def _xml_response(fields: list[tuple[str, str]]) -> Response:
     return Response(content=body, media_type="application/xml")
 
 
-def build_response(txn_id: str, result: int, comment: str) -> Response:
+# One extra field of the answer to ``check``: (tag, name, value).
+# Одне додаткове поле відповіді на ``check``: (тег, ім'я, значення).
+Field = tuple[str, str, str]
+
+
+def build_response(
+    txn_id: str, result: int, comment: str, fields: Sequence[Field] = ()
+) -> Response:
     """Build the answer to ``check``, also used for errors.
 
-    Формує відповідь на ``check``; також використовується для помилок.
+    ``fields`` go between ``result`` and ``comment``, as the protocol shows.
+
+    Формує відповідь на ``check``; також використовується для помилок. ``fields``
+    стоять між ``result`` і ``comment``, як у протоколі.
     """
-    return _xml_response(
-        [("txn_id", txn_id), ("result", str(result)), ("comment", comment)]
-    )
+    root = ElementTree.Element("response")
+    ElementTree.SubElement(root, "txn_id").text = txn_id
+    ElementTree.SubElement(root, "result").text = str(result)
+    if fields:
+        block = ElementTree.SubElement(root, "fields")
+        for tag, name, value in fields:
+            ElementTree.SubElement(block, tag, {"name": name}).text = value
+    ElementTree.SubElement(root, "comment").text = comment
+    body = ElementTree.tostring(root, encoding="UTF-8", xml_declaration=True)
+    return Response(content=body, media_type="application/xml")
+
+
+def balance_text(debt: Decimal) -> str:
+    """Return the sum to pay as monobank wants it: a debt is negative.
+
+    ``155.48`` -> ``-155.48``; no debt -> ``0.00``.
+
+    Повертає суму до сплати, як хоче monobank: борг від'ємний. Немає боргу — ``0.00``.
+    """
+    cents = debt.quantize(Decimal("0.01"))
+    return f"-{cents}" if cents > 0 else "0.00"
+
+
+def payer_fields(payer: Payer, pay_type: int) -> list[Field]:
+    """Return the fields for the payer; a field without data is left out.
+
+    The number of a field is fixed by its name: PIB 1, adrs 2, balance 3.
+
+    Повертає поля для платника; поле без даних не додається. Номер поля сталий за
+    іменем: PIB 1, adrs 2, balance 3.
+    """
+    fields: list[Field] = []
+    if payer.names:
+        fields.append(("field1", "PIB", payer.names))
+    if payer.address:
+        fields.append(("field2", "adrs", payer.address))
+    debt = payer.debt(pay_type)
+    if debt is not None:
+        fields.append(("field3", "balance", balance_text(debt)))
+    return fields
 
 
 def build_pay_response(
@@ -229,9 +277,17 @@ class Gateway:
     dictionaries: Dictionaries
     services: Services
     dah: DahClient
+    # Names, addresses and debts from the file of the site.
+    # Імена, адреси й борги з файла сайту.
+    payers: Payers
 
     @classmethod
-    def open(cls, path: str | Path, dah: DahClient | None = None) -> "Gateway":
+    def open(
+        cls,
+        path: str | Path,
+        dah: DahClient | None = None,
+        payers: Payers | None = None,
+    ) -> "Gateway":
         """Open (and create) the database at ``path``.
 
         Відкриває (і створює) базу за адресою ``path``.
@@ -242,6 +298,7 @@ class Gateway:
             Dictionaries(path),
             Services(path),
             dah or DahClient(settings.dah_api_url, settings.dah_api_token),
+            payers if payers is not None else Payers(settings.payers_path),
         )
 
 
@@ -311,6 +368,21 @@ def check_answer(
         result = (error.result, error.comment)
     journal.save_check(request.txn_id, *result)
     return result
+
+
+def check_fields(gateway: Gateway, request: PaymentRequest) -> list[Field]:
+    """Return the fields for an accepted ``check``; none if nothing is known.
+
+    Повертає поля для прийнятого ``check``; порожньо, якщо нічого не відомо.
+    """
+    try:
+        resolved = gateway.services.resolve(
+            request.pay_type, request.account, request.amount
+        )
+    except ServiceError:
+        return []
+    payer = gateway.payers.get(resolved.account)
+    return [] if payer is None else payer_fields(payer, request.pay_type)
 
 
 @dataclass(frozen=True)
@@ -484,12 +556,17 @@ def _handle(request: Request, gateway: Gateway, test: bool) -> Response:
         parsed = parse_request(request.query_params)
     except RequestError as error:
         return build_response(_xml_txn_id(request), error.result, error.comment)
+    fields: list[Field] = []
     try:
         if parsed.command == "pay":
             answer = pay_answer(gateway, parsed, test)
         else:
             result, comment = check_answer(gateway, parsed, test)
             answer = PayAnswer(result, comment)
+            if result == RESULT_OK:
+                # Fresh on every request: the balance changes, the answer is kept.
+                # Щоразу свіжі: баланс змінюється, а відповідь зберігається.
+                fields = check_fields(gateway, parsed)
     except sqlite3.Error as error:
         # Only the type: the message may quote the request.
         # Лише тип: повідомлення може цитувати запит.
@@ -507,7 +584,7 @@ def _handle(request: Request, gateway: Gateway, test: bool) -> Response:
             answer.result,
             answer.comment,
         )
-    return build_response(parsed.txn_id, answer.result, answer.comment)
+    return build_response(parsed.txn_id, answer.result, answer.comment, fields)
 
 
 @app.get("/monobank/", dependencies=[Depends(require_monobank_ip)])
