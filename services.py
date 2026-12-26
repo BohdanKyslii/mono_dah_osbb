@@ -33,7 +33,7 @@ RESULT_FATAL_ERROR = 2
 RESULT_INVALID_ACCOUNT = 5
 RESULT_PAYMENTS_FORBIDDEN = 7
 
-MIN_AMOUNT = Decimal("1")
+MIN_AMOUNT = Decimal("0.01")
 MAX_AMOUNT = Decimal("100000")
 # ASCII digits only; 000 is not a premises number.
 # Лише ASCII-цифри; 000 не є номером приміщення.

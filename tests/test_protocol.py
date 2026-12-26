@@ -53,7 +53,9 @@ def test_correct_pay():
     assert request.txn_date == datetime(2005, 8, 15, 12, 1, 33)
 
 
-@pytest.mark.parametrize("value", ["1", "1.01", "1.5", "100000", "100000.00"])
+@pytest.mark.parametrize(
+    "value", ["0.01", "0.99", "1", "1.01", "1.5", "100000", "100000.00"]
+)
 def test_sum_inside_limits(value):
     assert parse_request(CHECK | {"sum": value}).amount == Decimal(value)
 
@@ -69,7 +71,7 @@ def test_bad_sum(value):
     assert error.value.result == 2
 
 
-@pytest.mark.parametrize("value", ["0", "0.99", "100000.01", "999999999999"])
+@pytest.mark.parametrize("value", ["0", "0.00", "100000.01", "999999999999"])
 def test_sum_outside_limits(value):
     with pytest.raises(RequestError) as error:
         parse_request(CHECK | {"sum": value})
