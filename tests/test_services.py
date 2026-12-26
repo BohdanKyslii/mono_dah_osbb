@@ -44,7 +44,7 @@ def test_five_services_with_official_names(store):
 
 def test_limits_are_the_same_for_all(store):
     assert {(s.min_amount, s.max_amount) for s in store.all()} == {
-        (Decimal("1"), Decimal("100000"))
+        (Decimal("0.01"), Decimal("100000"))
     }
 
 
@@ -113,7 +113,14 @@ def test_unknown_service(store, pay_type):
     assert error.value.result == 2
 
 
-@pytest.mark.parametrize("amount", ["0.99", "100000.01"])
+@pytest.mark.parametrize("amount", ["0.01", "100000"])
+def test_amount_on_the_limits_is_accepted(store, amount):
+    link_all(store)
+
+    assert store.resolve(1, "160128", Decimal(amount)).account == "160128"
+
+
+@pytest.mark.parametrize("amount", ["0.00", "100000.01"])
 def test_amount_outside_the_limits(store, amount):
     link_all(store)
 
@@ -183,7 +190,7 @@ def test_restart_refreshes_names_but_keeps_the_link(path):
     service = Services(path).get(3)
 
     assert service.name == NAMES[3]
-    assert service.min_amount == Decimal("1")
+    assert service.min_amount == Decimal("0.01")
     assert service.flow_item_id == "flow-3"
 
 

@@ -117,6 +117,16 @@ def dah(gateway):
     return fake
 
 
+def test_smallest_payment_creates_a_document(gateway, dah):
+    response = pay({"sum": "0.01"})
+
+    assert result(response) == "0"
+    assert tags(response)["sum"] == "0.01"
+    [call] = dah.calls
+    body = __import__("json").loads(call.content)
+    assert body["apartments"][0]["amount"] == "0.01"
+
+
 def test_success_creates_one_document(gateway, dah):
     response = pay()
 
@@ -380,7 +390,7 @@ def test_database_failure_before_sending_is_pending(gateway, monkeypatch):
         ({"account": "160999"}, "5"),
         ({"account": "12345"}, "5"),
         ({"pay_type": "9"}, "2"),
-        ({"sum": "0.50"}, "2"),
+        ({"sum": "0.00"}, "2"),
         ({"sum": "100000.01"}, "2"),
         ({"txn_date": "bad"}, "2"),
     ],
@@ -449,7 +459,7 @@ def test_test_point_records_but_never_reaches_dah(gateway, dah):
 
 def test_test_point_validates_like_the_real_one(gateway, dah):
     assert result(pay({"account": "160999"}, path="/monobank/test/")) == "5"
-    assert result(pay({"sum": "0.5"}, path="/monobank/test/")) == "2"
+    assert result(pay({"sum": "0.0"}, path="/monobank/test/")) == "2"
     assert dah.calls == []
 
 

@@ -54,7 +54,7 @@ RESULT_INVALID_ACCOUNT = 5
 
 # Limits of one payment, UAH, the same for every service.
 # Межі одного платежу, грн, однакові для всіх послуг.
-MIN_AMOUNT = Decimal("1")
+MIN_AMOUNT = Decimal("0.01")
 MAX_AMOUNT = Decimal("100000")
 
 # ASCII digits only: \d would also accept digits of other scripts.
