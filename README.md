@@ -111,6 +111,9 @@ docs/              рішення й питання (протокол monobank �
 6. У Cloudflare (Security → WAF → Custom rules) заблокуйте все для хоста
    `pay.m16.kyiv.ua`, крім адрес `3.123.182.27` і `63.180.143.70`. Шлюз сам теж
    приймає лише ці адреси, правило в Cloudflare додатковий рубіж.
+   Якщо monobank змінить адреси: оновіть `MONOBANK_IPS` у `.env` (через кому),
+   перезапустіть `mob-gateway` і змініть те саме правило в Cloudflare; код не
+   редагується.
 7. `sudo systemctl enable --now mob-gateway-backup.timer mob-gateway-registry.timer`:
    копія щодня о 04:10 (після копій інших проєктів о 03:30 і 03:50), лист бухгалтеру щодня о 10:00 (за Києвом).
 8. З іншого комп'ютера: `sh scripts/check_external.sh https://pay.m16.kyiv.ua`
